@@ -1,0 +1,14 @@
+{
+  "name": "Shortest Path",
+  "description": "Plots a collision- and map-link-aware breadcrumb route to a pinned world-map tile.",
+  "version": "1.0.0",
+  "requiredDependencies": {
+    "prettymap": "prettymap",
+    "prettyui": "prettyui"
+  },
+  "optionalDependencies": {
+    "RouteDebug": "shortestpath-debug"
+  },
+  "requiredPermissions": [],
+  "optionalPermissions": []
+}
