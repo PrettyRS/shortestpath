@@ -176,6 +176,55 @@ assert(ritualSiteRoute and ritualSiteRoute[#ritualSiteRoute].x == 5445
     and ritualSiteRoute[#ritualSiteRoute].z == 2334,
     "the Ritual Site device route should remain walkable across both levels")
 
+do
+    local anachroniaLodestone
+    for _, destination in ipairs(Lodestones.destinations) do
+        if destination.name == "Anachronia" then
+            anachroniaLodestone = destination
+            break
+        end
+    end
+    assert(anachroniaLodestone
+        and anachroniaLodestone.x == 5431
+        and anachroniaLodestone.z == 2338
+        and anachroniaLodestone.level == 0
+        and MapLinks.FeatureAt(
+            anachroniaLodestone.x,
+            anachroniaLodestone.z,
+            anachroniaLodestone.level) == "0_27537",
+        "the Anachronia lodestone must use its routable arrival CoordGrid")
+
+    local lodestoneToRitualSiteJob = assert(RoutePlanner.Start(
+        3055, 3310, 0, 5484, 2190, 0, {
+            useLodestones = true,
+            unlockedLodestones = { Anachronia = true },
+            useSpellbookTeleports = false,
+            useBoatTransports = false,
+            useCharterShips = false,
+            useSpiritTrees = false,
+            useFairyRings = false,
+            useOrthenDevices = true,
+            availableOrthenDevices = orthenUnlocks,
+            useMagicCarpets = false,
+            minimumTeleportDistance = 0,
+            neighborMask = function(x, z, level)
+                return Collision.NeighborMask(x, z, level)
+            end,
+        }))
+    assert(lodestoneToRitualSiteJob.transport
+        and lodestoneToRitualSiteJob.transport.id == "orthen_devices"
+        and lodestoneToRitualSiteJob.transport.name
+            == "Base Camp to Ritual Site"
+        and #lodestoneToRitualSiteJob.legs == 4
+        and lodestoneToRitualSiteJob.legs[1].transition.kind
+            == "Lodestone teleport"
+        and lodestoneToRitualSiteJob.legs[2].transition.kind
+            == "Orthen teleportation device"
+        and lodestoneToRitualSiteJob.legs[3].transition.kind
+            == "Climb-up Moksha ritual site stairs",
+        "Anachronia lodestone routing should chain through the Ritual Site device and exit")
+end
+
 local baselineCarpets = MagicCarpets.GetSources({ options = {} })
 assert(#baselineCarpets == 20,
     "five quest-free carpet stations should form a directed network")

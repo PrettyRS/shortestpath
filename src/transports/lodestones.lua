@@ -7,7 +7,8 @@ local Lodestones = {
 -- Coordinates are active lodestone object tiles from RuneScape Wiki map data.
 Lodestones.destinations = {
     { name = "Al Kharid", x = 3296, z = 3184, level = 0, unlockBit = 2 },
-    { name = "Anachronia", x = 3894, z = 4258, level = 0, unlockBit = 16 },
+    -- Verified arrival CoordGrid: 0,84,36,55,34.
+    { name = "Anachronia", x = 5431, z = 2338, level = 0, unlockBit = 16 },
     { name = "Ardougne", x = 2633, z = 3348, level = 0, unlockBit = 3 },
     { name = "Ashdale", x = 2473, z = 2708, level = 0, unlockBit = 25 },
     { name = "Bandit Camp", x = 3213, z = 2954, level = 0, unlockBit = 0 },
