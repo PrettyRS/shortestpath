@@ -33,7 +33,7 @@ Lodestones.destinations = {
     { name = "Taverley", x = 2877, z = 3442, level = 0, unlockBit = 12 },
     { name = "Tirannwn", x = 2253, z = 3149, level = 0, unlockBit = 23 },
     { name = "Varrock", x = 3213, z = 3376, level = 0, unlockBit = 13 },
-    { name = "Wendlewick", x = 4164, z = 3311, level = 0 },
+    { name = "Wendlewick", x = 3460, z = 1519, level = 0 },
     { name = "Wilderness Crater", x = 3142, z = 3635, level = 0, unlockBit = 24 },
     { name = "Yanille", x = 2528, z = 3094, level = 0, unlockBit = 17 },
 }

@@ -1,5 +1,6 @@
 local Coordinates = require("src/coordinates")
 local WorldMapOverlay = require("src/world_map_overlay")
+local MapCoordinates = require("src/world_map_coordinates")
 
 local WorldMap = {}
 WorldMap.__index = WorldMap
@@ -153,8 +154,9 @@ function WorldMap:_RecordTrace(phase, component, x, y, restart)
     if validPlayer(player) then
         sample.playerX, sample.playerZ, sample.playerLevel = player.x, player.z, player.level
         if self.mapX and self.mapUnits and self.pinX then
-            sample.errorX = (player.x - self.mapX) * self.mapUnits - self.pinX
-            sample.errorY = (self.mapZ - player.z) * self.mapUnits - self.pinY
+            local playerX, playerZ = MapCoordinates.ToSurface(player.x, player.z)
+            sample.errorX = (playerX - self.mapX) * self.mapUnits - self.pinX
+            sample.errorY = (self.mapZ - playerZ) * self.mapUnits - self.pinY
         end
     end
     sample.pinX, sample.pinY, sample.arrow = self.pinX, self.pinY, self.arrow == true
@@ -315,8 +317,9 @@ function WorldMap:_UpdateProjection()
     end
     self.nativeMapX, self.nativeMapZ = nil, nil
     if visiblePin then
-        self.nativeMapX = player.x - self.pinX / units
-        self.nativeMapZ = player.z + self.pinY / units
+        local playerX, playerZ = MapCoordinates.ToSurface(player.x, player.z)
+        self.nativeMapX = playerX - self.pinX / units
+        self.nativeMapZ = playerZ + self.pinY / units
     end
     if visiblePin and not self.panX then
         -- Preserve the prediction error before the real pin corrects it.
@@ -429,7 +432,8 @@ function WorldMap:_Target()
     end
     if targetX ~= self.cachedX or targetZ ~= self.cachedZ then
         self.cachedX, self.cachedZ = targetX, targetZ
-        self.cachedCoordinate = Coordinates.FromAbsolute(targetX, targetZ, 0)
+        local sourceX, sourceZ = MapCoordinates.ToSource(targetX, targetZ)
+        self.cachedCoordinate = Coordinates.FromAbsolute(sourceX, sourceZ, 0)
         self.cachedLabel = string.format("Set Shortest Path destination (%d, %d)", targetX, targetZ)
     end
     return self.cachedCoordinate

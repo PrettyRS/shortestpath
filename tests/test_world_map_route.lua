@@ -111,4 +111,14 @@ end
 assert(landing[3] == false and next(landing) == 3, "transition markers stay unchanged")
 same(indices, { 1, 2, 3, 4 }, "build result is independent index pairs")
 
+local haven = { point(3460, 1519), point(3461, 1519) }
+draw(haven, WorldMapRoute.Build(haven), 1, 4160, 3315, 4, 100, 100,
+    { { 16, 16, 20, 16 } })
+local crossing = { point(3028, 3221), point(3029, 3221), point(3387, 1530), point(3388, 1530) }
+draw(crossing, WorldMapRoute.Build(crossing, { [3] = true }), 1, 3000, 3330, 1, 1200, 200,
+    { { 28, 109, 29, 109 }, { 1091, 8, 1092, 8 } })
+same(WorldMapRoute.Build({ point(3390, 1408), point(3391, 1408),
+    point(3392, 1408), point(3393, 1408) }), { 1, 2, 3, 4 },
+    "walking across a pasted-area boundary must not draw a line across the surface map")
+
 print("world-map route geometry tests passed")

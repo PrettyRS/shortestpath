@@ -50,9 +50,7 @@ assert(MapLinks.FeatureAt(5519, 2207, 0) == "0_27537"
 local isolatedFairyRingRegions = {
     BJQ = true, -- Ancient Cavern has no collision or feature raster.
     BJS = true, -- The Lost Grove ring is outside its collision footprint.
-    BKS = true, -- Havenhythe source-world zone has collision only.
     DJS = true, -- The Prifddinas ring has a larger unlabelled footprint.
-    DLP = true, -- Amberfell source-world zone has collision only.
     AIS = true, -- Naragi is an isolated destination-only instance.
     BLQ = true, -- Yu'biusk is an isolated destination-only instance.
 }

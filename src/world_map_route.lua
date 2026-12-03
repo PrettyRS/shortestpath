@@ -1,3 +1,5 @@
+local MapCoordinates = require("src/world_map_coordinates")
+
 local WorldMapRoute = {}
 
 local YELLOW = 0xFFE7B5FF
@@ -14,6 +16,11 @@ function WorldMapRoute.Build(route, transitions)
             and (not transitions or transitions[i] == nil)
             and stepX >= -1 and stepX <= 1 and stepZ >= -1 and stepZ <= 1
             and (stepX ~= 0 or stepZ ~= 0)
+        if walking then
+            local fromX, fromZ = MapCoordinates.ToSurface(from.x, from.z)
+            local toX, toZ = MapCoordinates.ToSurface(to.x, to.z)
+            walking = toX - fromX == stepX and toZ - fromZ == stepZ
+        end
         if walking then
             if not first then
                 first, dx, dz = i - 1, stepX, stepZ
@@ -59,8 +66,10 @@ function WorldMapRoute.Draw(canvas, route, runs, cursor, originX, originZ, units
         if last > cursor then
             if first < cursor then first = cursor end
             local from, to = route[first], route[last]
-            local x0, y0 = (from.x - originX) * units, (originZ - from.z) * units
-            local dx, dy = (to.x - from.x) * units, (from.z - to.z) * units
+            local fromX, fromZ = MapCoordinates.ToSurface(from.x, from.z)
+            local toX, toZ = MapCoordinates.ToSurface(to.x, to.z)
+            local x0, y0 = (fromX - originX) * units, (originZ - fromZ) * units
+            local dx, dy = (toX - fromX) * units, (fromZ - toZ) * units
             local enter, leave = clipAxis(x0, dx, INSET, right, 0, 1)
             if enter then
                 enter, leave = clipAxis(y0, dy, INSET, bottom, enter, leave)

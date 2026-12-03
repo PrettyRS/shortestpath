@@ -32,6 +32,8 @@ end
 
 local portSarimFerry = { name = "Port Sarim", x = 3028, z = 3216 }
 local musaPointFerry = { name = "Musa Point", x = 2956, z = 3146 }
+local portSarimLorris = { name = "Port Sarim", x = 3028, z = 3221 }
+local wendlewickHarbour = { name = "Wendlewick", x = 3387, z = 1530 }
 local eastArdougne = { name = "East Ardougne", x = 2686, z = 3275 }
 local brimhavenFerry = { name = "Brimhaven", x = 2772, z = 3234 }
 local portSarimPestControl = { name = "Port Sarim", x = 3041, z = 3202 }
@@ -81,22 +83,47 @@ local havenhytheCanoes = {
     {
         name = "Wendlewick (Burnt Lobster Tavern)",
         x = 3483, z = 1504, landingX = 3484, landingZ = 1504,
+        repairVar = "havenhythe_boat_station_wendlewick_west_state",
     },
     {
         name = "Wendlewick (Farm)",
         x = 3650, z = 1560, landingX = 3650, landingZ = 1559,
+        repairVar = "havenhythe_boat_station_wendlewick_east_state",
     },
     {
         name = "Wendlewick (Grotto)",
         x = 3600, z = 1353, landingX = 3600, landingZ = 1354,
+        repairVar = "havenhythe_boat_station_wendlewick_southeast_state",
     },
     {
         name = "Amberfell",
         x = 3763, z = 1580, landingX = 3763, landingZ = 1581,
+        repairVar = "havenhythe_boat_station_amberfell_east_state",
+    },
+    {
+        name = "Heathervein", x = 3899, z = 1640,
+        repairVar = "havenhythe_boat_station_heathervein_state",
+    },
+    {
+        name = "Linbog", x = 3886, z = 1492,
+        repairVar = "havenhythe_boat_station_linbog_state",
     },
 }
+BoatRoutes.canoeStations = havenhytheCanoes
 
 BoatRoutes.routes = {
+    -- Starting Visions alone is insufficient: Lorris must first be convinced.
+    -- Completion is verified; availableBoatRoutes can supply a known earlier unlock.
+    route("Port Sarim to Wendlewick", portSarimLorris, wendlewickHarbour, {
+        requiredQuests = { "Visions of Havenhythe" }, fare = 30,
+        interactionRadius = 2,
+        instruction = "Travel with Captain Lorris to Havenhythe (30 coins)",
+    }),
+    route("Wendlewick to Port Sarim", wendlewickHarbour, portSarimLorris, {
+        requiredQuests = { "Visions of Havenhythe" }, fare = 30,
+        interactionRadius = 2,
+        instruction = "Travel with Captain Lorris to Port Sarim (30 coins)",
+    }),
     route("Port Sarim to Musa Point", portSarimFerry, musaPointFerry, {
         fare = 30,
         family = "ferry",

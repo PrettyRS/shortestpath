@@ -4,6 +4,19 @@ return {
         { "0_override_moksha_surface_entrance_entrance", "0_27537" },
     },
 
+    -- Large regions are compiled offline into the ordinary feature raster.
+    generatedRegions = {
+        {
+            id = "havenhythe",
+            minX = 3328,
+            maxX = 4159,
+            minZ = 1280,
+            maxZ = 1855,
+            minLevel = 0,
+            maxLevel = 3,
+        },
+    },
+
     regions = {
         {
             id = "moksha_surface_entrance",

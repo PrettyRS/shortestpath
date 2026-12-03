@@ -8,7 +8,25 @@ local Boats = {
     charterPorts = BoatRoutes.charterPorts,
 }
 
-local function isAvailable(routeData, options, completed, started, achievements)
+local function variableValue(namespace, name)
+    return namespace[name].value
+end
+
+local function repairedCanoes(options)
+    if type(options.repairedCanoeStations) == "table" then
+        return options.repairedCanoeStations
+    end
+    local repaired = {}
+    local namespace = var and var.VarPlayer
+    if not namespace then return repaired end
+    for _, station in ipairs(BoatRoutes.canoeStations) do
+        local ok, value = pcall(variableValue, namespace, station.repairVar)
+        if ok and value == 1 then repaired[station.name] = true end
+    end
+    return repaired
+end
+
+local function isAvailable(routeData, options, completed, started, achievements, repaired)
     if routeData.family == "charter" and options.useCharterShips ~= true then
         return false
     end
@@ -27,7 +45,12 @@ local function isAvailable(routeData, options, completed, started, achievements)
     end
     if routeData.requiredAchievement
         and not Requirements.Has(achievements, routeData.requiredAchievement) then
-        return false
+        -- The achievement proves all repairs, but two repaired endpoints suffice.
+        if routeData.family ~= "havenhythe_canoe"
+            or repaired[routeData.originName] ~= true
+            or repaired[routeData.destinationName] ~= true then
+            return false
+        end
     end
     for _, achievementName in ipairs(routeData.requiredAchievements or {}) do
         if not Requirements.Has(achievements, achievementName) then return false end
@@ -45,11 +68,17 @@ function Boats.GetSources(context)
     local completed = Requirements.CompletedQuests(context.options)
     local started = Requirements.StartedQuests(context.options, completed)
     local achievements = Requirements.CompletedAchievements(context.options)
+    local repaired = {}
+    if context.options.useBoatTransports ~= false
+        and type(context.options.availableBoatRoutes) ~= "table"
+        and not Requirements.Has(achievements, "Canoe Fix It? Yes You Can!") then
+        repaired = repairedCanoes(context.options)
+    end
     local travelTime = (context.options.transportTimes or {})[Boats.id]
         or Boats.defaultTravelTime
     local sources = {}
     for _, routeData in ipairs(routes) do
-        if isAvailable(routeData, context.options, completed, started, achievements) then
+        if isAvailable(routeData, context.options, completed, started, achievements, repaired) then
             sources[#sources + 1] = {
                 originX = routeData.originX,
                 originZ = routeData.originZ,

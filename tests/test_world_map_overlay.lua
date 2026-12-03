@@ -77,4 +77,19 @@ overlay:Destroy(viewport)
 assert(canvas.destroyed and overlay.destination == nil and overlay.route == nil,
     "shutdown must release both native map drawables and retained route coordinates")
 
+do
+    local haven = Overlay.new()
+    local havenRoute = { { x = 3460, z = 1519, level = 0 }, { x = 3461, z = 1519, level = 0 } }
+    haven:SetPath(havenRoute[2], havenRoute)
+    haven:Draw(viewport, 4160 - viewport.xyGlobal.x / 4, 3315 + viewport.xyGlobal.y / 4, 4)
+    local canvas = haven.canvas
+    local icon = assert(marker(canvas))
+    assert(icon.x + icon.width / 2 == 20 and icon.y + icon.height / 2 == 16,
+        "Havenhythe source destinations must be marked at their surface-map coordinates")
+    assert(canvas.items[1].kind == "line" and canvas.items[1].x == 16
+        and canvas.items[1].endX == 20 and canvas.items[1].y == 16,
+        "Havenhythe route strokes must use the same transform as the destination marker")
+    haven:Destroy(viewport)
+end
+
 print("world-map overlay tests passed")

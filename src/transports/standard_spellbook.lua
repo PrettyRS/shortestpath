@@ -1,4 +1,5 @@
 local SpellbookScanner = require("src/transports/spellbook_scanner")
+local Requirements = require("src/transports/requirements")
 
 local StandardSpellbook = {
     id = "standard_spellbook",
@@ -17,7 +18,11 @@ StandardSpellbook.destinations = {
     { name = "South Feldip Hills Teleport", x = 2413, z = 2847, level = 0 },
     { name = "Taverley Teleport", x = 2912, z = 3423, level = 0 },
     { name = "Varrock Teleport", x = 3211, z = 3434, level = 0 },
-    { name = "Wendlewick Teleport", x = 4186, z = 3346, level = 0 },
+    { name = "Wendlewick Teleport", x = 3482, z = 1554, level = 0,
+        instruction = "Cast Wendlewick Teleport to Wendlewick town square" },
+    { name = "Wendlewick Teleport (Marigold Farm)", x = 3562, z = 1488, level = 0,
+        spellName = "Wendlewick Teleport", requiredQuest = "Wiz Kid",
+        instruction = "Cast Wendlewick Teleport to Marigold Farm" },
     { name = "Lumbridge Teleport", x = 3219, z = 3248, level = 0 },
     { name = "Falador Teleport", x = 2965, z = 3379, level = 0 },
     { name = "Camelot Teleport", x = 2759, z = 3478, level = 0 },
@@ -73,8 +78,14 @@ function StandardSpellbook.GetSources(context)
     local travelTime = (context.options.transportTimes or {})[StandardSpellbook.id]
         or StandardSpellbook.defaultTravelTime
     local sources = {}
+    local completed
     for _, destination in ipairs(destinations) do
-        if available[destination.name] == true then
+        local castable = available[destination.spellName or destination.name] == true
+        if castable and destination.requiredQuest then
+            completed = completed or Requirements.CompletedQuests(context.options)
+            castable = Requirements.Has(completed, destination.requiredQuest)
+        end
+        if castable then
             destination = StandardSpellbook.ResolveDestination(
                 destination, context.options)
             sources[#sources + 1] = {
@@ -86,7 +97,7 @@ function StandardSpellbook.GetSources(context)
                     id = StandardSpellbook.id,
                     kind = "Standard spellbook teleport",
                     name = destination.name,
-                    instruction = "Cast " .. destination.name,
+                    instruction = destination.instruction or ("Cast " .. destination.name),
                 },
             }
         end

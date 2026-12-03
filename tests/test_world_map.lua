@@ -716,6 +716,42 @@ do
     plugin:SetPath(destination, route, nil, 1)
 end
 
+do
+    local previousPlayer = var.VarClient.WORLDMAP_PLAYER_COORD.value
+    local previousZoom = var.VarClient.WORLDMAP_ZOOM.value
+    local destination, route = plugin.overlay.destination, plugin.overlay.route
+    var.VarClient.WORLDMAP_ZOOM.value = 75
+    for _, case in ipairs({
+        { 4000, 3311, 4164, 3311, 3460, 1519, 4000, 3311 },
+        { 3460, 1519, 4091, 3322, 3387, 1530, 4164, 3311 },
+        { 4164, 3311, 4091, 3322, 3387, 1530, 4164, 3311 },
+    }) do
+        var.VarClient.WORLDMAP_PLAYER_COORD.value = { x = case[1], z = case[2], level = 0 }
+        Event.Logic.Fire()
+        local x = plugin.pinX + (case[3] - case[7]) * 3
+        local y = plugin.pinY - (case[4] - case[8]) * 3
+        hoverAt(x, y)
+        local entry = request(1).entries[1]
+        assert(entry.label == ("Set Shortest Path destination (%d, %d)"):format(case[3], case[4])
+            and entry.args[2].x == case[5] and entry.args[2].z == case[6],
+            "map picks must use source coordinates whether the player is on the mainland or in Havenhythe")
+        selectEntry(entry)
+        assert(selected[#selected].x == case[5] and selected[#selected].z == case[6],
+            "the destination callback must receive source coordinates")
+        plugin:SetPath(entry.args[2])
+        local canvas = plugin.overlay.canvas
+        local marker = canvas.items[#canvas.items]
+        assert(marker.kind == "sprite"
+            and math.abs(viewport.xyGlobal.x + marker.x + marker.width / 2 - x) <= 0.5
+            and math.abs(viewport.xyGlobal.y + marker.y + marker.height / 2 - y) <= 0.5,
+            "a picked Havenhythe tile must be marked at the exact clicked location")
+    end
+    var.VarClient.WORLDMAP_PLAYER_COORD.value = previousPlayer
+    var.VarClient.WORLDMAP_ZOOM.value = previousZoom
+    plugin:SetPath(destination, route)
+    Event.Logic.Fire()
+end
+
 viewport.hooks = {} -- The client can also clear hooks immediately before shutdown.
 local beforeDestroy = viewport.removals
 local canvasBeforeDestroy = activeInterface.canvas.removals

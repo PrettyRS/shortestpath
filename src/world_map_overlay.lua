@@ -1,4 +1,5 @@
 local MapRoute = require("src/world_map_route")
+local MapCoordinates = require("src/world_map_coordinates")
 
 local Overlay = {}
 Overlay.__index = Overlay
@@ -65,8 +66,9 @@ function Overlay:Draw(viewport, mapX, mapZ, units)
     end
     local destination = self.destination
     if destination and destination.level == 0 then
-        local x = math.floor((destination.x - originX) * units + 0.5) - MARKER_SIZE / 2
-        local y = math.floor((originZ - destination.z) * units + 0.5) - MARKER_SIZE / 2
+        local destinationX, destinationZ = MapCoordinates.ToSurface(destination.x, destination.z)
+        local x = math.floor((destinationX - originX) * units + 0.5) - MARKER_SIZE / 2
+        local y = math.floor((originZ - destinationZ) * units + 0.5) - MARKER_SIZE / 2
         local left, top = math.max(0, x), math.max(0, y)
         local right, bottom = math.min(width, x + MARKER_SIZE), math.min(height, y + MARKER_SIZE)
         if right > left and bottom > top then
