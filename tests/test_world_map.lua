@@ -1,4 +1,5 @@
 package.path = "./?.lua;./?/init.lua;" .. package.path
+local CanvasFixture = require("tests/ui_canvas_fixture")
 
 local allocations = 0
 CoordGrid = {
@@ -73,6 +74,7 @@ ui = {
         end,
     },
 }
+local canvasState = CanvasFixture.Install(ui)
 local mouse, available = nil, true
 Mouse = {
     IsAvailable = function() return available end,
@@ -88,6 +90,7 @@ var = { VarClient = {
 
 local function component(fields)
     local result = fields
+    CanvasFixture.Parent(result)
     result.hooks = {}
     result.removals = 0
     function result:Subscribe(hook, name, callback)
@@ -242,6 +245,8 @@ expectTarget(1461, 492, 3200, 3410)
 expectTarget(1461, 573, 3200, 3390)
 var.VarClient.WORLDMAP_ZOOM.value = 50
 expectTarget(1482, 532, 3210, 3400)
+var.VarClient.WORLDMAP_ZOOM.value = 37
+expectTarget(1537, 532, 3250, 3400)
 var.VarClient.WORLDMAP_ZOOM.value = 75
 sprite.xyGlobal.x = 1442
 expectTarget(1498, 532, 3210, 3400, 1.5, 2.25)
@@ -677,12 +682,48 @@ for cycle = 1, 2 do
         "destination selection must work after every close/reopen cycle")
 end
 
+do
+    local destination = { x = 3210, z = 3400, level = 0 }
+    local route = {}
+    for x = 3200, 3210 do route[#route + 1] = { x = x, z = 3400, level = 0 } end
+    plugin:SetPath(destination, route, nil, 1)
+    local overlayCanvas = assert(plugin.overlay.canvas)
+    local marker = overlayCanvas.items[#overlayCanvas.items]
+    assert(marker.kind == "sprite" and marker.spriteID == 21039
+        and math.abs(viewport.xyGlobal.x + marker.x + marker.width / 2 - plugin.pinX - 30) <= 0.5,
+        "the requested destination sprite must share the native map's targeting projection")
+    assert(overlayCanvas.items[1].kind == "line",
+        "the active walking route must appear beneath the destination sprite")
+    local clears = overlayCanvas.clears
+    Event.Logic.Fire()
+    assert(overlayCanvas.clears == clears,
+        "stable map frames must retain their canvas draw commands")
+    playerAvailable = false
+    Event.Logic.Fire()
+    assert(overlayCanvas.hidden, "logout must not leave the map overlay visible")
+    playerAvailable = true
+    Event.Logic.Fire()
+    assert(not overlayCanvas.hidden, "a verified logged-in map must regain the active overlay")
+    viewport.visibleGlobal = false
+    Event.Logic.Fire()
+    assert(overlayCanvas.destroyed, "closing the map must remove its owned canvas")
+    viewport.visibleGlobal = true
+    Event.Logic.Fire()
+    assert(plugin.overlay.canvas ~= overlayCanvas and not plugin.overlay.canvas.hidden,
+        "reopening the map must reconstruct the active route and destination sprite")
+    plugin:SetPath(nil)
+    assert(plugin.overlay.canvas == nil, "clearing the route must remove the map drawables immediately")
+    plugin:SetPath(destination, route, nil, 1)
+end
+
 viewport.hooks = {} -- The client can also clear hooks immediately before shutdown.
 local beforeDestroy = viewport.removals
 local canvasBeforeDestroy = activeInterface.canvas.removals
 local staleLogic = next(Event.Logic.listeners) and select(2, next(Event.Logic.listeners))
 local staleMenu = next(Event.MiniMenuReady.listeners) and select(2, next(Event.MiniMenuReady.listeners))
 plugin:Destroy()
+assert(canvasState.created[#canvasState.created].destroyed,
+    "shutdown must remove its native sprite and route canvas")
 assert(viewport.removals == beforeDestroy + 7, "destroy removes its hover and gesture hooks")
 assert(activeInterface.canvas.removals == canvasBeforeDestroy + 4 and not next(activeInterface.canvas.hooks),
     "destroy removes its native map-canvas gesture hooks")

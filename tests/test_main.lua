@@ -130,6 +130,7 @@ CoordFine = {
 }
 local destinationArrow
 local hintAdds = 0
+local mapDestination, mapRoute, mapTransitions, mapCursor
 HintList = {
     AddArrow = function(args)
         hintAdds = hintAdds + 1
@@ -185,6 +186,7 @@ Event = {
     ServerLogic = eventType(),
     Draw = eventType(),
     MiniMenuOpened = eventType(),
+    MiniMenuReady = eventType(),
     KeyDown = eventType(),
     ContentLayerReady = eventType(),
 }
@@ -208,7 +210,7 @@ id.VarClient = {}
 id.VarPlayer = {}
 id.Interface = {}
 var = {
-    VarClient = {},
+    VarClient = { WORLDMAP_ZOOM = { value = 100 } },
     VarPlayer = {
         THAS_TELEPORT_HUBS_VAR1 = { value = (1 << 28) - 1 },
         THAS_TELEPORT_HUBS_VAR2 = { value = 1 },
@@ -284,9 +286,13 @@ package.loaded["src/world_map"] = {
         nativeMapSelect = onDestination
         return {
             GetDiagnostic = function() return "fixture selector" end,
+            SetPath = function(_, coordinate, route, transitions, cursor)
+                mapDestination, mapRoute, mapTransitions, mapCursor = coordinate, route, transitions, cursor
+            end,
             Destroy = function()
                 nativeMapDestroyed = true
                 nativeMapSelect = nil
+                mapDestination, mapRoute = nil, nil
             end,
         }
     end,
@@ -502,6 +508,9 @@ assert(playerMarker.x == 100 and playerMarker.z == 100,
     "an unresolved initial region mapping must preserve the last stable position")
 local queriesBeforeSourceMapping = collisionQueries
 selectDestination(coordinate(3749, 1602, 0))
+assert(mapDestination and mapDestination.x == 3749
+    and mapDestination.z == 1602,
+    "picking a destination must immediately mark the map even before instance mapping is ready")
 for _ = 1, 2 do eventCallbacks.routefinder_advance_route() end
 assert(collisionQueries == queriesBeforeSourceMapping,
     "a selected destination should wait for its initial source-world mapping")
@@ -539,6 +548,9 @@ assert(#drawn > 0
 assert(destinationArrow and destinationArrow.coordFine.x == 4453 * 512 + 256
     and destinationArrow.coordFine.z == 3394 * 512 + 256,
     "the destination arrow must target the copied region tile, not its source")
+assert(mapDestination and mapDestination.x == 3749
+    and mapDestination.z == 1602,
+    "the map marker must retain source coordinates when the physical arrow is region-mapped")
 local hintAddsBeforeMappingGap = hintAdds
 regionSourceUnavailable = true
 eventCallbacks.routefinder_update_route()
@@ -564,6 +576,8 @@ regionSourceUnavailable = true
 selectDestination(coordinate(3800, 1600, 0))
 assert(destinationArrow == nil,
     "an unconfirmed destination zone must not use a guessed instance offset")
+assert(mapDestination and mapDestination.x == 3800,
+    "an unconfirmed physical destination zone must not hide the selected map destination")
 regionSourceUnavailable = false
 callbacks.onClear()
 drawn = {}
@@ -591,9 +605,14 @@ selectDestination(coordinate(108, 100, 0))
 assert(destinationArrow and destinationArrow.coordFine.x == 108 * 512 + 256
     and destinationArrow.coordFine.z == 100 * 512 + 256,
     "a native selection must immediately mark the destination tile centre")
+assert(mapDestination and mapDestination.x == 108,
+    "a native selection must immediately show a destination marker on the map")
 local hintAddsBeforeMovement = hintAdds
 eventCallbacks.routefinder_advance_route()
 local initialCollisionQueries = collisionQueries
+assert(mapRoute and mapRoute[1].x == 100 and mapRoute[#mapRoute].x == 108
+    and mapRoute[mapCursor].x == 100,
+    "the map preview must receive the computed source-space walking route and its starting cursor")
 
 eventCallbacks.routefinder_draw_breadcrumbs()
 assert(#drawn == 8, "eight crumbs should be drawn from 100 to 108")
@@ -604,6 +623,8 @@ eventCallbacks.routefinder_update_route()
 eventCallbacks.routefinder_advance_route()
 eventCallbacks.routefinder_draw_breadcrumbs()
 assert(#drawn == 6, "the server route destination should clear accepted crumbs")
+assert(mapRoute[mapCursor].x == 102,
+    "server-backed progress must trim the map preview to the remaining walking route")
 
 drawn = {}
 routeEnd = nil
@@ -834,6 +855,8 @@ assert(adjustedPin and adjustedPin.adjusted
     "a blocked destination should move to the closest cardinal walkable tile")
 assert(destinationArrow and destinationArrow.coordFine.x == 103 * 512 + 256,
     "a snapped destination must move the native arrow to the walkable tile")
+assert(mapDestination and mapDestination.x == 103,
+    "a snapped destination must move the world-map marker to the walkable tile")
 drawn = {}
 eventCallbacks.routefinder_draw_breadcrumbs()
 assert(#drawn == 3 and drawn[#drawn].x == 103 and drawn[#drawn].z == 100,
@@ -853,6 +876,7 @@ assert(clearedPins == clearedBeforeArrival + 1,
 assert(destinationReachedCount == reachedBeforeArrival + 1,
     "clearing a reached destination should show the player a transient message")
 assert(destinationArrow == nil, "arrival must remove the destination hint arrow")
+assert(mapDestination == nil and mapRoute == nil, "arrival must remove the map marker and route")
 drawn = {}
 eventCallbacks.routefinder_draw_breadcrumbs()
 assert(#drawn == 0,
@@ -891,12 +915,15 @@ drawn = {}
 eventCallbacks.routefinder_draw_breadcrumbs()
 assert(#drawn == 0, "Clear route must leave no active native path")
 assert(destinationArrow == nil, "Clear route must remove the destination hint arrow")
+assert(mapDestination == nil and mapRoute == nil, "Clear route must remove the map marker and route")
 
 -- Replacing a pending search must draw only the newest destination.
 selectDestination(coordinate(300, 100, 0))
 selectDestination(coordinate(109, 100, 0))
 assert(destinationArrow and destinationArrow.coordFine.x == 109 * 512 + 256,
     "replacing a pending search must immediately replace the destination arrow")
+assert(mapDestination and mapDestination.x == 109,
+    "replacing a pending search must immediately replace the world-map destination marker")
 finishNativeSearch()
 drawn = {}
 eventCallbacks.routefinder_draw_breadcrumbs()
@@ -912,6 +939,8 @@ assert(#drawn == 5 and drawn[#drawn].x == 105,
     "clearing the native route must leave API paths intact")
 assert(destinationArrow == nil,
     "an independent API path must not retain a cleared native destination arrow")
+assert(mapDestination == nil and mapRoute == nil,
+    "an independent API path must not retain a cleared native destination marker")
 shortestPath.ClearPath()
 
 selectDestination(coordinate(110, 100, 0))
@@ -949,12 +978,14 @@ drawn = {}
 eventCallbacks.routefinder_draw_breadcrumbs()
 assert(#drawn == 0, "logging out must discard the native-map route")
 assert(destinationArrow == nil, "logout must remove the destination hint arrow")
+assert(mapDestination == nil and mapRoute == nil, "logout must remove the map marker and route")
 Player.IsAvailable = isAvailable
 eventCallbacks.routefinder_advance_route()
 drawn = {}
 eventCallbacks.routefinder_draw_breadcrumbs()
 assert(#drawn == 0, "logging back in must not resume an old native destination")
 assert(destinationArrow == nil, "login must not restore a discarded destination arrow")
+assert(mapDestination == nil, "login must not restore a discarded map destination marker")
 selectDestination(coordinate(109, 100, 0))
 finishNativeSearch()
 drawn = {}
@@ -966,6 +997,8 @@ local worldIsAvailable = World.IsAvailable
 World.IsAvailable = function() return false end
 eventCallbacks.routefinder_advance_route()
 assert(destinationArrow == nil, "world loading must remove a stale physical destination arrow")
+assert(mapDestination and mapDestination.x == 109,
+    "world loading must not discard the selected source-world map marker")
 World.IsAvailable = worldIsAvailable
 eventCallbacks.routefinder_update_route()
 assert(destinationArrow and destinationArrow.coordFine.x == 109 * 512 + 256,
@@ -988,12 +1021,36 @@ assert(menuInspectionStatus:find("inspection stopped", 1, true))
 assert(collisionQueries == beforeInspection,
     "diagnostics must not change or recalculate the active destination")
 
+local clearMenu = {
+    entries = { { fullText = "Cancel" }, { fullText = "World Map" } },
+    entryCount = 2,
+}
+function clearMenu:Add(label, callback, ...)
+    self.entryCount = self.entryCount + 1
+    self.entries[self.entryCount] = { fullText = label, callback = callback, args = { ... } }
+end
+function clearMenu:Swap(first, second)
+    self.entries[first], self.entries[second] = self.entries[second], self.entries[first]
+end
+eventCallbacks.shortestpath_world_map_clear_route({ miniMenu = clearMenu })
+assert(clearMenu.entries[3].fullText == "World Map"
+    and clearMenu.entries[2].fullText == "Clear Shortest Path route",
+    "the world-map button must retain its native default beside the route-clear action")
+clearMenu.entries[2].callback(table.unpack(clearMenu.entries[2].args))
+assert(mapDestination == nil and mapRoute == nil and destinationArrow == nil,
+    "clearing from the world-map button must remove both map visuals and the native arrow")
+selectDestination(coordinate(109, 100, 0))
+finishNativeSearch()
+
 PluginShutdown()
 assert(destinationArrow == nil, "shutdown must remove the destination hint arrow")
+assert(mapDestination == nil and mapRoute == nil, "shutdown must remove the map marker and route")
 assert(nativeMapDestroyed and nativeMapSelect == nil,
     "shutdown must destroy and release the native destination selector")
 assert(eventCallbacks.routefinder_mount_content == nil,
     "shutdown must unsubscribe native content mounting")
+assert(eventCallbacks.shortestpath_world_map_clear_route == nil,
+    "shutdown must unsubscribe the world-map button menu")
 assert(eventCallbacks.shortestpath_inspect_world_map_menu == nil
         and eventCallbacks.shortestpath_inspect_world_map_key == nil
         and eventCallbacks.shortestpath_inspect_world_map_lifecycle == nil,

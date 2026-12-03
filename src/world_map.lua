@@ -1,4 +1,5 @@
 local Coordinates = require("src/coordinates")
+local WorldMapOverlay = require("src/world_map_overlay")
 
 local WorldMap = {}
 WorldMap.__index = WorldMap
@@ -175,6 +176,7 @@ end
 function WorldMap:_Detach()
     local interface = ui.Interfaces:GetInterface(INTERFACE_ID)
     local viewport = interface and interface:GetComponent(VIEWPORT_STATIC_ID)
+    self.overlay:Detach(viewport)
     if self.viewport and viewport then
         subscribeHover(self, viewport)
         viewport:Unsubscribe(ui.Hook.ONMOUSEOVER, HOVER_ID)
@@ -217,6 +219,7 @@ function WorldMap:_Sync(bind)
         if self.canvas then subscribeInput(self, self.canvas) end
     end
     self:_UpdateProjection()
+    self:_RenderPath()
     if bind and self.traceInitial then
         if self.pinX ~= self.tracePinX or self.pinY ~= self.tracePinY or self.mapUnits ~= self.traceUnits then
             self.traceTicks = TRACE_SETTLE_FRAMES
@@ -301,7 +304,7 @@ function WorldMap:_UpdateProjection()
     local visiblePin = self.pinX and inside(viewport, self.pinX, self.pinY)
     -- Native scale: 100% is four UI units per tile.
     -- https://runescape.wiki/w/World_map#Zooming
-    local units = zoom / 25
+    local units = zoom == 37 and 1.5 or zoom / 25
     if self.mapUnits and units ~= self.mapUnits then
         if self.traceInitial then self:_RecordTrace("zoom-change") end
         -- A zoom also animates the native map center after the percentage has
@@ -432,6 +435,20 @@ function WorldMap:_Target()
     return self.cachedCoordinate
 end
 
+function WorldMap:_RenderPath()
+    if not self.viewport or not self.mapX or not Player.IsAvailable() then
+        self.overlay:Hide(self.viewport)
+        return
+    end
+    self.overlay:Draw(self.viewport, self.nativeMapX or self.mapX,
+        self.nativeMapZ or self.mapZ, self.mapUnits)
+end
+
+function WorldMap:SetPath(destination, route, transitions, cursor)
+    if self.destroyed then return end
+    if self.overlay:SetPath(destination, route, transitions, cursor) then self:_Sync() end
+end
+
 function WorldMap:_Menu(event)
     if self.destroyed then return end
     self.menuEvents = self.menuEvents + 1
@@ -472,6 +489,7 @@ end
 function WorldMap.new(onDestination)
     local self = setmetatable({
         onDestination = onDestination, generation = 0,
+        overlay = WorldMapOverlay.new(),
         menuEvents = 0, mapMenuEvents = 0, hoverEvents = 0, panEvents = 0, zoomEvents = 0,
         trace = {}, traceCount = 0, traceHead = 0, traceTicks = 0, logicFrames = 0,
     }, WorldMap)
@@ -509,6 +527,7 @@ function WorldMap:Destroy()
     Event.WindowSizeChanged.Unsubscribe(RESIZE_ID)
     Event.WindowFocusChanged.Unsubscribe(FOCUS_ID)
     self:_Detach()
+    self.overlay:Destroy()
 end
 
 return WorldMap

@@ -4,6 +4,7 @@ local RoutePlanner = require("src/route_planner")
 local RoutefinderUI = require("src/ui")
 local Breadcrumb = require("src/breadcrumb")
 local DestinationHint = require("src/destination_hint")
+local WorldMapMenu = require("src/world_map_menu")
 local LinkRequirements = require("src/link_requirements")
 local Lodestones = require("src/transports/lodestones")
 local StandardSpellbook = require("src/transports/standard_spellbook")
@@ -102,6 +103,7 @@ minimumTeleportDistance = math.max(0, math.min(
 ))
 
 local worldMap
+local worldMapMenu
 
 
 local function setStatus(status)
@@ -251,6 +253,8 @@ local function physicalPlayerCoordinate()
 end
 
 local function updateDestinationHint(player, sourcePlayer)
+    -- Map targets remain in source space even when the in-world arrow is region-mapped.
+    worldMap:SetPath(destination, route, routeTransitions, routeCursor)
     if not destination or not World.IsAvailable() then
         DestinationHint.Clear()
         return
@@ -448,6 +452,7 @@ local function beginRouteSearch(isRetry, reason)
     routeCursor = 1
     routeCursorExact = true
     routeCursorDistance = 0
+    worldMap:SetPath(destination, route, routeTransitions, routeCursor)
     ui:ClearLodestoneInstruction()
     if not destination then
         return
@@ -636,6 +641,7 @@ local function advanceRouteSearch()
     end
 
     updateRouteCursor(playerCoordinate())
+    worldMap:SetPath(destination, route, routeTransitions, routeCursor)
     updateRouteStatus(physicalPlayerCoordinate())
     updateCalculationIndicator()
 end
@@ -650,6 +656,7 @@ end
 local function clearRoute()
     destination = nil
     DestinationHint.Clear()
+    worldMap:SetPath(nil)
     waitingForPlayerPosition = false
     route = {}
     routeIndexByPacked = {}
@@ -743,6 +750,7 @@ ui = RoutefinderUI.new({
 })
 
 worldMap = WorldMap.new(findRoute)
+worldMapMenu = WorldMapMenu.new(clearRoute, function() return destination ~= nil end)
 
 menuInspector = WorldMapInspector.new(function(index)
     ui:SetMenuInspectionStatus(string.format(
@@ -1109,6 +1117,7 @@ Event.Logic.Subscribe("routefinder_advance_route", function(logicEvent)
     end
     advanceRouteSearch()
     advanceApiSearch()
+    if destination then worldMap:SetPath(destination, route, routeTransitions, routeCursor) end
 end)
 
 Event.ServerLogic.Subscribe("routefinder_update_route", function()
@@ -1116,6 +1125,7 @@ Event.ServerLogic.Subscribe("routefinder_update_route", function()
     if not player then
         ui:ClearPlayerPosition()
         DestinationHint.Clear()
+        worldMap:SetPath(nil)
         return
     end
     local physicalCoordinate, physicalMappingReady = sourceWorldCoordinate(
@@ -1172,6 +1182,7 @@ Event.ServerLogic.Subscribe("routefinder_update_route", function()
     local previousExact = routeCursorExact
     local previousCursorDistance = routeCursorDistance
     updateRouteCursor(trueCoordinate)
+    worldMap:SetPath(destination, route, routeTransitions, routeCursor)
     local _, physicalDistance = closestRoutePoint(physicalCoordinate)
     if routeDebugEnabled
         and RouteDebug
@@ -1223,6 +1234,7 @@ function PluginShutdown()
     Event.Logic.Unsubscribe("routefinder_advance_route")
     Event.ServerLogic.Unsubscribe("routefinder_update_route")
     Event.Draw.Unsubscribe("routefinder_draw_breadcrumbs")
+    worldMapMenu:Destroy()
     worldMap:Destroy()
     menuInspector:Destroy()
     apiSearchJob = nil
