@@ -10,9 +10,6 @@ import shutil
 import subprocess
 import tempfile
 
-from collision_reference import indices
-from update_collision import append_varint
-
 
 ROOT = Path(__file__).resolve().parents[1]
 STRIDE = 16384
@@ -23,12 +20,12 @@ PLANE = re.compile(r'\[([0-3])\]="([A-Za-z0-9+/=]*)"')
 SQUARE = re.compile(r'\[(\d+)\]=\{((?:\[[0-3]\]="[A-Za-z0-9+/=]*",?)+)\}')
 
 # Use the runtime's actual movement rules, including doors and bridge overrides.
-# This runs offline, never in a client callback. Empty retained planes are skipped.
+# This runs offline, never in a client callback.
 DUMP_MASKS = r'''
 package.path = "./?.lua;./?/init.lua;" .. package.path
 local Collision = require("src/collision")
-assert(require("data/generated/collision/manifest").version == 3,
-    "feature compilation requires retained collision data")
+assert(require("data/generated/collision/manifest").version == 4,
+    "feature compilation requires v4 collision data")
 for index, region in ipairs(require("data/curated/features").generatedRegions or {}) do
     assert(region.minX % 64 == 0 and region.minZ % 64 == 0
         and region.maxX % 64 == 63 and region.maxZ % 64 == 63,
@@ -36,23 +33,15 @@ for index, region in ipairs(require("data/curated/features").generatedRegions or
     io.write(string.format("R %d %s %d %d %d %d %d %d\n", index, region.id,
         region.minX, region.maxX, region.minZ, region.maxZ, region.minLevel, region.maxLevel))
     for sx = region.minX // 64, region.maxX // 64 do
-        local path = string.format("data/generated/collision/%d.lua", sx)
-        local file = io.open(path, "r")
-        if file then
-            file:close()
-            local shard = dofile(path)
-            for sz = region.minZ // 64, region.maxZ // 64 do
-                local square = shard[sz]
+        for sz = region.minZ // 64, region.maxZ // 64 do
+            if Collision.HasMapSquare(sx * 64, sz * 64) then
                 for level = region.minLevel, region.maxLevel do
-                    local plane = square and square[level]
-                    if plane and plane[3] ~= "" then
-                        for x = sx * 64, sx * 64 + 63 do
-                            for z = sz * 64, sz * 64 + 63 do
-                                local mask = Collision.NeighborMask(x, z, level)
-                                if mask ~= 0 then
-                                    io.write(string.format("M %d %d %d %d\n",
-                                        index, level, x * 16384 + z, mask))
-                                end
+                    for x = sx * 64, sx * 64 + 63 do
+                        for z = sz * 64, sz * 64 + 63 do
+                            local mask = Collision.NeighborMask(x, z, level)
+                            if mask ~= 0 then
+                                io.write(string.format("M %d %d %d %d\n",
+                                    index, level, x * 16384 + z, mask))
                             end
                         end
                     end
@@ -62,6 +51,30 @@ for index, region in ipairs(require("data/curated/features").generatedRegions or
     end
 end
 '''
+
+
+def append_varint(output, value):
+    if value < 0:
+        raise ValueError("negative feature varint")
+    while value >= 128:
+        output.append((value & 127) | 128)
+        value >>= 7
+    output.append(value)
+
+
+def indices(encoded):
+    value = shift = 0
+    for byte in base64.b64decode(encoded, validate=True):
+        value |= (byte & 127) << shift
+        if byte & 128:
+            shift += 7
+            if shift > 28:
+                raise ValueError("oversized feature varint")
+        else:
+            yield value
+            value = shift = 0
+    if shift:
+        raise ValueError("incomplete feature varint")
 
 
 def components(masks):

@@ -62,12 +62,13 @@ class ObjectCollisionTests(unittest.TestCase):
             (3, {(3200, 5183, 0): 18, (3200, 5182, 0): 4,
                  (3199, 5183, 0): 8}),
         )
-        for rotation, expected in cases:
-            with self.subTest(rotation=rotation):
-                self.flags.clear()
-                add_location(self.location(type=2, rotation=rotation, y=63),
-                             {}, self.mark)
-                self.assertEqual(self.flags, expected)
+        for shape in (2, 23):
+            for rotation, expected in cases:
+                with self.subTest(shape=shape, rotation=rotation):
+                    self.flags.clear()
+                    add_location(self.location(type=shape, rotation=rotation, y=63),
+                                 {}, self.mark)
+                    self.assertEqual(self.flags, expected)
 
     def test_diagonal_walls_block_both_diagonal_directions(self):
         cases = (

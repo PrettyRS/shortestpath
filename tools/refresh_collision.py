@@ -13,13 +13,13 @@ import sys
 import tarfile
 import tempfile
 import urllib.request
+import zipfile
 
 from fetch_collision_cache import fetch_cache
-from update_collision import cache_index_hashes, update
+from update_collision import EXPORTER_REVISION, cache_index_hashes, update
 
 
 ROOT = Path(__file__).resolve().parents[1]
-EXPORTER_REVISION = "d96a12b06b775a1a9461f357a45b5349d5c59073"
 RUST_TOOLCHAIN = "nightly-2026-07-05"
 
 
@@ -63,6 +63,7 @@ def build_exporter(work):
 def refresh(args):
     work = args.work_dir.expanduser().resolve()
     work.mkdir(parents=True, exist_ok=True)
+    source = None
     if args.cache is not None:
         cache = args.cache.expanduser().resolve()
     else:
@@ -87,13 +88,30 @@ def refresh(args):
              "--dump", "tiles_each", "locations_each", "location_configs"],
             check=True,
         )
-        update(
+        coverage = update(
             export,
             cache,
             args.output.expanduser().resolve(),
             expected_hashes=before,
             allow_removed_mapsquares=args.allow_removed_mapsquares,
+            source_metadata=source,
         )
+        if os.environ.get("GITHUB_STEP_SUMMARY"):
+            output = args.output.expanduser().resolve()
+            files = sorted(path for path in output.glob("*.lua")
+                           if path.name == "manifest.lua" or path.stem.replace("_", "").isdigit())
+            with tempfile.TemporaryFile() as compressed:
+                with zipfile.ZipFile(compressed, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+                    for path in files:
+                        archive.write(path, path.name)
+                zip_bytes = compressed.tell()
+            identity = (f"OpenRS2 cache {source['id']} ({source['timestamp']})"
+                        if source is not None else "Local cache; no OpenRS2 archive identity")
+            with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+                summary.write(
+                    f"### Collision source\n{identity}\n\n"
+                    f"Squares: {coverage['mapSquares']}; added: {coverage['added']}; removed: {coverage['removed']}.\n\n"
+                    f"Lua bytes: {sum(path.stat().st_size for path in files):,}; ZIP/deflate bytes: {zip_bytes:,}.\n")
 
 
 def main():

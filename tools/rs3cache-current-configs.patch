@@ -251,3 +251,23 @@
                  file.write_all(data.as_bytes()).unwrap();
              }
          }
+--- a/rs3cache_backend/src/meta.rs
++++ b/rs3cache_backend/src/meta.rs
+@@ -210,7 +210,7 @@ impl IndexMetadata {
+ 
+         let _index_utc_stamp = if format > 5 { Some(buffer.try_get_i32()?) } else { None };
+ 
+-        let [named, hashed, sized, ..] = buffer.get_bitflags();
++        let [named, hashed, sized, uncompressed_checksums, ..] = buffer.get_bitflags();
+ 
+         let entry_count = if format >= 7 {
+             buffer.try_get_smart32()?.unwrap() as usize
+@@ -239,7 +239,7 @@ impl IndexMetadata {
+             .take(entry_count)
+             .collect::<Result<Vec<i32>, ReadError>>()?;
+ 
+-        let unknowns = if cfg!(feature = "sqlite") && sized {
++        let unknowns = if uncompressed_checksums {
+             repeat_with(|| try { Some(buffer.try_get_i32()?) })
+                 .take(entry_count)
+                 .collect::<Result<Vec<Option<i32>>, ReadError>>()?

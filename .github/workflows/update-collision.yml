@@ -49,9 +49,9 @@ jobs:
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: .cache/collision/cache
-          key: collision-source-v1-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: collision-source-v2-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
-            collision-source-v1-${{ runner.os }}-
+            collision-source-v2-${{ runner.os }}-
 
       - name: Install Lua checks
         run: |
@@ -76,14 +76,17 @@ jobs:
         run: python3 -B tools/update_features.py
 
       - name: Check collision importer and downloader
+        env:
+          COLLISION_EXPORTER: ${{ github.workspace }}/.cache/collision/bin/rs3
         run: |
-          for test in test_collision_objects.py test_collision_reachability.py test_update_collision.py test_fetch_collision_cache.py test_refresh_collision.py test_update_features.py; do
+          test -x "$COLLISION_EXPORTER"
+          for test in test_collision_objects.py test_collision_codec.py test_update_collision.py test_fetch_collision_cache.py test_refresh_collision.py test_update_features.py; do
             python3 -B -m unittest discover -s tests -p "$test"
           done
 
       - name: Check collision and routing behavior
         run: |
-          for test in tests/test_collision.lua tests/test_pathfinder.lua tests/test_route_planner.lua tests/test_havenhythe_routes.lua tests/test_feature_lookup.lua tests/test_main.lua; do
+          for test in tests/test_collision.lua tests/test_pathfinder.lua tests/test_map_links.lua tests/test_route_planner.lua tests/test_havenhythe_routes.lua tests/test_feature_lookup.lua tests/test_main.lua; do
             lua5.4 "$test"
           done
           for shard in data/generated/collision/*.lua data/generated/features/*.lua; do
@@ -98,7 +101,6 @@ jobs:
           delete-branch: true
           add-paths: |
             data/generated/collision/*.lua
-            data/generated/collision-reference.tar.xz
             data/generated/features/*.lua
           commit-message: Refresh RuneScape collision data
           title: Refresh RuneScape collision data
@@ -107,7 +109,8 @@ jobs:
 
             - Downloads only terrain/location and object-config archives.
             - Uses the pinned, patched rs3cache exporter.
-            - Preserves curated traversal overrides.
+            - Publishes complete decoded terrain coverage in lossless compact v4 encoding.
+            - Preserves curated traversal rules and transport availability.
             - Validates importer/downloader edge cases, routing behavior, and Lua syntax before opening this PR.
             - Rejects coverage removals unless explicitly enabled for a manual run.
 

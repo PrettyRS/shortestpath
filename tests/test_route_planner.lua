@@ -2058,7 +2058,7 @@ local function testItemRoutes()
     local special = assert(RoutePlanner.Start(3213, 3376, 0, kinshipX, kinshipZ, 0, options(kinshipKey)))
     assert(special.transport and special.transport.id == "item_teleports")
     assert(finish(special)[2].transition.itemTeleportKey == kinshipKey,
-        "a specialised equipment route must work with retained real collision and topology")
+        "a specialised equipment route must work with real collision and topology")
     local provider = require("src/transports/item_teleports")
     local families = {}
     for _, family in ipairs(provider.families) do families[family.id] = family end
@@ -2082,10 +2082,6 @@ local function testItemRoutes()
     assert(boat.transport and boat.transport.id == "boats"
         and boat.legs[1].transition.itemTeleportKey == accessKey,
         "preassembled boat access plans must retain the originless item access key")
-    local collector = assert(io.popen("lua5.4 tools/collision_entries.lua", "r"))
-    local seeds = {}
-    for line in collector:lines() do seeds[line] = true end
-    assert(collector:close())
     local function verifyLanding(family, destination)
         local x, z, level = destination.x, destination.z, destination.level
         local label = family.id .. ":" .. destination.id
@@ -2103,8 +2099,6 @@ local function testItemRoutes()
     for _, family in ipairs(provider.families) do
         for _, destination in ipairs(family.destinations) do
             local x, z, level = destination.x, destination.z, destination.level
-            assert(seeds[string.format("S %d %d %d", x, z, level)],
-                "offline collection must include every destination without live availability")
             assert(Collision.HasMapSquare(x, z), family.id .. ":" .. destination.id .. " lacks collision")
             local usable = false
             for dx = -2, 2 do

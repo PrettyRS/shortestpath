@@ -47,9 +47,9 @@ def add_location(location, config, mark) -> None:
         # Floor decorations only impede movement when opcode 27 is set.
         if config.get("unknown_27") is False:
             mark(x, z, level, BLOCK_TILE)
-    elif shape in (0, 2):
+    elif shape in (0, 2, 23):
         flags = 0
-        for offset in range(2 if shape == 2 else 1):
+        for offset in range(1 if shape == 0 else 2):
             direction = (rotation + offset) & 3
             dx, dz, flag = _CARDINAL[direction]
             flags |= flag

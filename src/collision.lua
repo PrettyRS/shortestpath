@@ -12,151 +12,122 @@ local BLOCK_NORTH_EAST = 1 << 6
 local BLOCK_SOUTH_EAST = 1 << 7
 local BLOCK_SOUTH_WEST = 1 << 8
 
-local BASE64_VALUES = {}
-local alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+local RLE_VALUES = {}
+local VALUE_BYTES = {}
+local alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 for index = 1, #alphabet do
-    BASE64_VALUES[alphabet:sub(index, index)] = index - 1
+    RLE_VALUES[alphabet:byte(index)] = index - 1
+    VALUE_BYTES[index - 1] = string.char(index - 1)
 end
 
-local decodedSquares = {}
-local missingSquares = {}
+local groups = {}
+local squares = {}
 local neighborMasks = {}
 local openDoorEdges
 local traversableOverrideEdges
 local conditionalOverrideEdges
 local moduleLoader = require
+local manifestValid
 
-local function decodeBase64(encoded)
-    local bytes = {}
-    local accumulator = 0
-    local bits = 0
-    for index = 1, #encoded do
-        local value = BASE64_VALUES[encoded:sub(index, index)]
-        if value ~= nil then
-            accumulator = (accumulator << 6) | value
-            bits = bits + 6
-            if bits >= 8 then
-                bits = bits - 8
-                bytes[#bytes + 1] = (accumulator >> bits) & 0xff
-                accumulator = accumulator & ((1 << bits) - 1)
-            end
-        end
-    end
-    return bytes
-end
-
-local function readVarint(bytes, offset)
-    local value = 0
-    local shift = 0
-    while offset <= #bytes do
-        local byte = bytes[offset]
+local function decodeRuns(encoded, maxValue)
+    if encoded == "" then return "" end
+    local parts = {}
+    local total = 0
+    local offset = 1
+    while offset <= #encoded do
+        local value = RLE_VALUES[encoded:byte(offset)]
+        if value == nil or value > maxValue then return nil end
         offset = offset + 1
-        value = value | ((byte & 0x7f) << shift)
-        if (byte & 0x80) == 0 then
-            return value, offset
+        local length = 0
+        local shift = 0
+        local chunk
+        for digit = 1, 3 do
+            chunk = RLE_VALUES[encoded:byte(offset)]
+            if chunk == nil then return nil end
+            offset = offset + 1
+            length = length | ((chunk & 31) << shift)
+            if chunk & 32 == 0 then
+                if digit > 1 and chunk & 31 == 0 then return nil end
+                break
+            end
+            if digit == 3 then return nil end
+            shift = shift + 5
         end
-        shift = shift + 7
+        if length == 0 or total + length > 4096 then return nil end
+        total = total + length
+        parts[#parts + 1] = string.rep(VALUE_BYTES[value], length)
     end
-    return nil, offset
+    if total ~= 4096 then return nil end
+    return table.concat(parts)
 end
 
-local function decodeIndices(encoded)
-    local bytes = decodeBase64(encoded)
-    local values = {}
-    local offset = 1
-    local previous = -1
-    while offset <= #bytes do
-        local delta
-        delta, offset = readVarint(bytes, offset)
-        if delta == nil then break end
-        previous = previous + delta
-        values[previous] = true
+local function validEntry(entry)
+    if type(entry) ~= "table" then return false end
+    local count = 0
+    for key, value in pairs(entry) do
+        if type(key) ~= "number" or key % 1 ~= 0 or key < 1 or key > 8
+            or type(value) ~= "string" then return false end
+        count = count + 1
     end
-    return values
-end
-
-local function decodeObjects(encoded)
-    local bytes = decodeBase64(encoded)
-    local values = {}
-    local offset = 1
-    local previous = -1
-    while offset <= #bytes do
-        local delta, flags
-        delta, offset = readVarint(bytes, offset)
-        flags, offset = readVarint(bytes, offset)
-        if delta == nil or flags == nil then break end
-        previous = previous + delta
-        values[previous] = flags
+    if count ~= 4 and count ~= 8 then return false end
+    for index = 1, count do
+        if entry[index] == nil then return false end
     end
-    return values
-end
-
-local function decodeRetainedRows(encoded)
-    local bytes = decodeBase64(encoded)
-    local rows = {}
-    local offset = 1
-    local previousEnd = 0
-    while offset <= #bytes do
-        local delta, length
-        delta, offset = readVarint(bytes, offset)
-        length, offset = readVarint(bytes, offset)
-        if delta == nil or length == nil then break end
-        local start = previousEnd + delta
-        local finish = start + length
-        previousEnd = finish
-        while start < finish do
-            local localX = start // 64
-            local localZ = start % 64
-            local rowEnd = math.min(finish, (localX + 1) * 64)
-            local count = rowEnd - start
-            local bits = (count == 64 and -1 or ((1 << count) - 1)) << localZ
-            rows[localX] = (rows[localX] or 0) | bits
-            start = rowEnd
-        end
-    end
-    return rows
-end
-
-local function squareKey(mapSquareX, mapSquareZ)
-    return mapSquareX .. ":" .. mapSquareZ
+    return true
 end
 
 local function loadSquare(mapSquareX, mapSquareZ)
-    local key = squareKey(mapSquareX, mapSquareZ)
-    if decodedSquares[key] then return decodedSquares[key] end
-    if missingSquares[key] then return nil end
-
-    local loaded, shard = pcall(
-        moduleLoader, string.format("data/generated/collision/%d", mapSquareX))
-    local encoded = loaded and type(shard) == "table" and shard[mapSquareZ] or nil
-    if type(encoded) ~= "table" then
-        missingSquares[key] = true
+    if mapSquareX < 0 or mapSquareX >= 128 or mapSquareZ < 0 or mapSquareZ >= 256 then
         return nil
     end
+    if manifestValid == nil then
+        local loaded, manifest = pcall(moduleLoader, "data/generated/collision/manifest")
+        manifestValid = loaded and type(manifest) == "table" and manifest.version == 4
+    end
+    if not manifestValid then return nil end
 
-    local square = { encoded = encoded }
-    decodedSquares[key] = square
-    return square
+    local groupX, groupZ = mapSquareX // 4, mapSquareZ // 4
+    local groupKey = groupX * 64 + groupZ
+    local group = groups[groupKey]
+    if group == nil then
+        local loaded, result = pcall(moduleLoader,
+            string.format("data/generated/collision/%d_%d", groupX, groupZ))
+        group = loaded and type(result) == "table" and result or false
+        groups[groupKey] = group
+    end
+    if not group then return nil end
+    local squareKey = mapSquareX * 256 + mapSquareZ
+    local square = squares[squareKey]
+    if square == nil then
+        local entry = group[(mapSquareX % 4) * 4 + mapSquareZ % 4]
+        square = validEntry(entry) and { encoded = entry } or false
+        squares[squareKey] = square
+    end
+    return square or nil
 end
 
 local function tileData(x, z, level)
+    if type(level) ~= "number" or level % 1 ~= 0 or level < 0 or level > 3 then
+        return nil
+    end
     local square = loadSquare(x // 64, z // 64)
     if not square then return nil end
     local plane = square[level]
-    if not plane then
-        local encoded = square.encoded[level] or { "", "" }
-        plane = {
-            nomove = decodeIndices(encoded[1]),
-            object = decodeObjects(encoded[2]),
-            retainedRows = encoded[3] ~= nil and decodeRetainedRows(encoded[3]) or nil,
-        }
+    if plane == nil then
+        local base = decodeRuns(square.encoded[level + 1], 63)
+        local corners
+        if base then
+            local encodedCorners = square.encoded[level + 5]
+            corners = encodedCorners == nil and "" or decodeRuns(encodedCorners, 15)
+        end
+        plane = base and corners and { base, corners } or false
         square[level] = plane
     end
-    local localX, localZ = x % 64, z % 64
-    local rows = plane.retainedRows
-    if rows ~= nil and ((rows[localX] or 0) & (1 << localZ)) == 0 then return nil end
-    local index = localX * 64 + localZ
-    return plane.nomove[index] == true, plane.object[index] or 0
+    if not plane then return nil end
+    local index = (x % 64) * 64 + z % 64 + 1
+    local base = plane[1] == "" and 0 or plane[1]:byte(index)
+    local corner = plane[2] == "" and 0 or plane[2]:byte(index)
+    return base & 32 ~= 0, (base & 31) | (corner << 5)
 end
 
 local function blocked(flags, mask)
@@ -464,9 +435,10 @@ function Collision.NeighborMask(x, z, level, options)
 end
 
 function Collision._SetLoaderForTests(loader)
-    moduleLoader = loader
-    decodedSquares = {}
-    missingSquares = {}
+    moduleLoader = loader or require
+    manifestValid = nil
+    groups = {}
+    squares = {}
     neighborMasks = {}
     openDoorEdges = nil
     traversableOverrideEdges = nil
