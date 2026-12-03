@@ -1,6 +1,9 @@
 package.path = "./?.lua;./?/init.lua;" .. package.path
 
 local WorldMapRoute = require("src/world_map_route")
+local Fixture = require("tests/ui_canvas_fixture")
+local canvasAPI = {}
+Fixture.Install(canvasAPI)
 
 local function point(x, z, level)
     return { x = x, z = z, level = level or 0 }
@@ -33,32 +36,38 @@ same(WorldMapRoute.Build({ point(0, 0), point(1, 0), point(3, 0), point(4, 0),
     point(4, 0), point(4, 1), point(4, 2) }), { 1, 2, 3, 4, 5, 7 },
     "gaps and duplicate positions break walking without discarding later valid steps")
 
-local function lineCanvas()
-    local canvas = { lines = {} }
-    function canvas:AddLine(x, y, endX, endY, thickness, colour)
-        self.lines[#self.lines + 1] = { x, y, endX, endY, thickness, colour }
+local function meshCanvas()
+    return canvasAPI.Canvas.new(Fixture.Parent({}))
+end
+
+local function validateMesh(canvas, width, height)
+    for _, item in ipairs(canvas.items) do
+        assert(item.kind == "triangle", "the route is one unoutlined ribbon mesh")
+        for _, name in ipairs({ "x", "x1", "x2", "y", "y1", "y2" }) do
+            local coordinate = item[name]
+            assert(coordinate == math.floor(coordinate), "native canvas requires integer positions")
+            local bound = name:sub(1, 1) == "x" and width or height
+            assert(coordinate >= 0 and coordinate <= bound, "the full stroke stays inside the viewport")
+        end
+        assert((item.x1 - item.x) * (item.y2 - item.y) > (item.y1 - item.y) * (item.x2 - item.x),
+            "integer ribbon triangles must remain nondegenerate and consistently wound")
+        local red, green, blue = (item.colour >> 24) & 0xFF, (item.colour >> 16) & 0xFF, (item.colour >> 8) & 0xFF
+        assert((item.colour & 0xFF) == 0xFF and red >= 250 and green >= 215 and blue >= 145
+            and red > blue and green > blue, "the route keeps its opaque, bright icon-like yellow")
     end
-    return canvas
 end
 
 local function draw(route, runs, cursor, originX, originZ, units, width, height, expected)
-    local canvas = lineCanvas()
-    local count = WorldMapRoute.Draw(canvas, route, runs, cursor, originX, originZ, units, width, height)
-    assert(count == #expected, "visible logical segment count")
-    assert(#canvas.lines == count, "one unoutlined stroke for each visible run")
-    for i, coords in ipairs(expected) do
-        local line = canvas.lines[i]
-        for axis = 1, 4 do
-            assert(line[axis] == coords[axis],
-                "clipped line endpoint " .. i .. ", coordinate " .. axis)
-            assert(line[axis] == math.floor(line[axis]), "native canvas requires integer positions")
-            local bound = (axis == 1 or axis == 3) and width or height
-            assert(line[axis] >= line[5] / 2 and line[axis] <= bound - line[5] / 2,
-                "the stroke stays inside the viewport")
+    local canvas = meshCanvas()
+    WorldMapRoute.Draw(canvas, route, runs, cursor, originX, originZ, units, width, height)
+    validateMesh(canvas, width, height)
+    if #expected == 0 then assert(#canvas.items == 0, "an invisible route must not leave drawables") end
+    for _, coords in ipairs(expected) do
+        for step = 0, 100 do
+            local t = step / 100
+            assert(Fixture.Covers(canvas, coords[1] + t * (coords[3] - coords[1]),
+                coords[2] + t * (coords[4] - coords[2])), "the visible centerline must have seamless coverage")
         end
-        local red, green, blue = (line[6] >> 24) & 0xFF, (line[6] >> 16) & 0xFF, (line[6] >> 8) & 0xFF
-        assert((line[6] & 0xFF) == 0xFF and red >= 250 and green >= 215 and blue >= 145
-            and red > blue and green > blue, "the route uses an opaque, bright icon-like yellow")
     end
 end
 
@@ -120,5 +129,73 @@ draw(crossing, WorldMapRoute.Build(crossing, { [3] = true }), 1, 3000, 3330, 1, 
 same(WorldMapRoute.Build({ point(3390, 1408), point(3391, 1408),
     point(3392, 1408), point(3393, 1408) }), { 1, 2, 3, 4 },
     "walking across a pasted-area boundary must not draw a line across the surface map")
+
+do
+    local rounded = {}
+    for x = 1, 8 do rounded[#rounded + 1] = point(x, 15) end
+    for z = 14, 8, -1 do rounded[#rounded + 1] = point(8, z) end
+    local canvas = meshCanvas()
+    WorldMapRoute.Draw(canvas, rounded, WorldMapRoute.Build(rounded), 1, 0, 20, 4, 100, 100)
+    validateMesh(canvas, 100, 100)
+    assert(Fixture.Covers(canvas, 4, 20) and Fixture.Covers(canvas, 32, 48),
+        "rounding must preserve both route endpoints")
+    assert(not Fixture.Covers(canvas, 32, 20), "the sharp corner must be replaced, not just overpainted")
+    for step = 0, 100 do
+        local t, r = step / 100, 1 - step / 100
+        assert(Fixture.Covers(canvas, r * r * 24 + 2 * r * t * 32 + t * t * 32,
+            r * r * 20 + 2 * r * t * 20 + t * t * 28),
+            "the rounded bend and its straight joins must have no gaps")
+    end
+    local directions = { { 1, 0 }, { 1, 1 }, { 0, 1 }, { -1, 1 },
+        { -1, 0 }, { -1, -1 }, { 0, -1 }, { 1, -1 } }
+    for _, incoming in ipairs(directions) do
+        for _, outgoing in ipairs(directions) do
+            if incoming[1] * outgoing[2] ~= incoming[2] * outgoing[1] then
+                local path = {}
+                for step = 8, 0, -1 do
+                    path[#path + 1] = point(1000 - incoming[1] * step, 1000 + incoming[2] * step)
+                end
+                for step = 1, 8 do
+                    path[#path + 1] = point(1000 + outgoing[1] * step, 1000 - outgoing[2] * step)
+                end
+                local canvas = meshCanvas()
+                WorldMapRoute.Draw(canvas, path, WorldMapRoute.Build(path), 1, 990, 1010, 4, 100, 100)
+                validateMesh(canvas, 100, 100)
+                local il = math.sqrt(incoming[1]^2 + incoming[2]^2)
+                local ol = math.sqrt(outgoing[1]^2 + outgoing[2]^2)
+                local sx, sy = 40 - incoming[1] / il * 8, 40 - incoming[2] / il * 8
+                local ex, ey = 40 + outgoing[1] / ol * 8, 40 + outgoing[2] / ol * 8
+                for step = 0, 64 do
+                    local t, r = step / 64, 1 - step / 64
+                    assert(Fixture.Covers(canvas, r*r*sx + 2*r*t*40 + t*t*ex,
+                        r*r*sy + 2*r*t*40 + t*t*ey),
+                        "every cardinal/diagonal turn must remain seamless through its rounded bend")
+                end
+            end
+        end
+    end
+    for _, zoom in ipairs({ 1.5, 2, 3, 4, 8 }) do
+        local short = { point(20, 15), point(21, 15), point(21, 16), point(22, 16) }
+        local canvas = meshCanvas()
+        WorldMapRoute.Draw(canvas, short, WorldMapRoute.Build(short), 1, 0, 20, zoom, 250, 100)
+        validateMesh(canvas, 250, 100)
+        assert(Fixture.Covers(canvas, 20 * zoom, 5 * zoom)
+            and Fixture.Covers(canvas, 22 * zoom, 4 * zoom),
+            "short adjacent bends must not overlap trims past either endpoint at any zoom")
+    end
+    for _, origin in ipairs({ { 7, 16 }, { -15, 16 }, { 7, 38 }, { -15, 38 } }) do
+        local canvas = meshCanvas()
+        WorldMapRoute.Draw(canvas, rounded, WorldMapRoute.Build(rounded), 1,
+            origin[1], origin[2], 4, 100, 100)
+        validateMesh(canvas, 100, 100)
+    end
+    local reversal = { point(1, 15), point(2, 15), point(3, 15), point(2, 15), point(1, 15) }
+    draw(reversal, WorldMapRoute.Build(reversal), 1, 0, 20, 4, 100, 100,
+        { { 4, 20, 12, 20 }, { 12, 20, 4, 20 } })
+    local progressed = meshCanvas()
+    WorldMapRoute.Draw(progressed, rounded, WorldMapRoute.Build(rounded), 7, 0, 20, 4, 100, 100)
+    assert(Fixture.Covers(progressed, 28, 20) and not Fixture.Covers(progressed, 20, 20),
+        "a cursor immediately before a bend must trim the curve to the remaining route")
+end
 
 print("world-map route geometry tests passed")

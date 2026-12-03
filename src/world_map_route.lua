@@ -3,7 +3,9 @@ local MapCoordinates = require("src/world_map_coordinates")
 local WorldMapRoute = {}
 
 local YELLOW = 0xFFE7B5FF
-local INSET = 2 -- Half of the three-unit stroke, rounded outward.
+local HALF_WIDTH = 1.5
+local INSET = 2 -- Keep the rounded integer mesh inside the viewport.
+local CORNER_TRIM = 8 -- UI units, capped at half of each neighboring leg.
 
 -- Keep indices into the source route; a corner belongs to both adjacent runs.
 function WorldMapRoute.Build(route, transitions)
@@ -57,6 +59,71 @@ local function clipAxis(start, delta, low, high, enter, leave)
     return enter, leave
 end
 
+local function triangle(canvas, ax, ay, bx, by, cx, cy)
+    local area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
+    if area == 0 then return 0 end
+    if area < 0 then bx, by, cx, cy = cx, cy, bx, by end
+    canvas:AddTriangle(ax, ay, bx, by, cx, cy, YELLOW)
+    return 1
+end
+
+-- A ribbon section shares its edge vertices with the next section, avoiding
+-- the gaps left by independently capped native lines at direction changes.
+local function stroke(canvas, x0, y0, nx0, ny0, x1, y1, nx1, ny1, right, bottom)
+    local dx, dy = x1 - x0, y1 - y0
+    if dx == 0 and dy == 0 then return 0 end
+    local enter, leave = clipAxis(x0, dx, INSET, right, 0, 1)
+    if not enter then return 0 end
+    enter, leave = clipAxis(y0, dy, INSET, bottom, enter, leave)
+    if not enter then return 0 end
+    local dnx, dny = nx1 - nx0, ny1 - ny0
+    local sx, sy = x0 + enter * dx, y0 + enter * dy
+    local ex, ey = x0 + leave * dx, y0 + leave * dy
+    local snx, sny = nx0 + enter * dnx, ny0 + enter * dny
+    local enx, eny = nx0 + leave * dnx, ny0 + leave * dny
+    local ax, ay = math.floor(sx + snx + 0.5), math.floor(sy + sny + 0.5)
+    local bx, by = math.floor(sx - snx + 0.5), math.floor(sy - sny + 0.5)
+    local cx, cy = math.floor(ex + enx + 0.5), math.floor(ey + eny + 0.5)
+    local dx1, dy1 = math.floor(ex - enx + 0.5), math.floor(ey - eny + 0.5)
+    return triangle(canvas, ax, ay, bx, by, cx, cy)
+        + triangle(canvas, bx, by, dx1, dy1, cx, cy)
+end
+
+local function direction(route, first, last)
+    -- Build splits map seams; each run has a translation-invariant delta.
+    local dx, dy = route[last].x - route[first].x, route[first].z - route[last].z
+    local length = math.sqrt(dx * dx + dy * dy)
+    return dx / length, dy / length, length
+end
+
+local function cornerTrim(route, first, corner, last, cursor, units)
+    if corner <= cursor then return 0 end
+    local ix, iy, incoming = direction(route, math.max(first, cursor), corner)
+    local ox, oy, outgoing = direction(route, corner, last)
+    -- Collinear reversals do not have a nonzero fillet tangent.
+    if ix * oy == iy * ox then return 0 end
+    return math.min(CORNER_TRIM, incoming * units / 2, outgoing * units / 2)
+end
+
+local function bend(canvas, sx, sy, cx, cy, ex, ey, ix, iy, ox, oy, trim, right, bottom)
+    local previousX, previousY = sx, sy
+    local previousNX, previousNY = -iy * HALF_WIDTH, ix * HALF_WIDTH
+    local count, steps = 0, math.max(2, math.ceil(trim / 2))
+    for step = 1, steps do
+        local t = step / steps
+        local remaining = 1 - t
+        local x = remaining * remaining * sx + 2 * remaining * t * cx + t * t * ex
+        local y = remaining * remaining * sy + 2 * remaining * t * cy + t * t * ey
+        local tx, ty = remaining * ix + t * ox, remaining * iy + t * oy
+        local length = math.sqrt(tx * tx + ty * ty)
+        local nx, ny = -ty / length * HALF_WIDTH, tx / length * HALF_WIDTH
+        count = count + stroke(canvas, previousX, previousY, previousNX, previousNY,
+            x, y, nx, ny, right, bottom)
+        previousX, previousY, previousNX, previousNY = x, y, nx, ny
+    end
+    return count
+end
+
 function WorldMapRoute.Draw(canvas, route, runs, cursor, originX, originZ, units, width, height)
     if width <= 2 * INSET or height <= 2 * INSET then return 0 end
     local right, bottom = width - INSET, height - INSET
@@ -64,21 +131,28 @@ function WorldMapRoute.Draw(canvas, route, runs, cursor, originX, originZ, units
     for i = 1, #runs, 2 do
         local first, last = runs[i], runs[i + 1]
         if last > cursor then
-            if first < cursor then first = cursor end
-            local from, to = route[first], route[last]
-            local fromX, fromZ = MapCoordinates.ToSurface(from.x, from.z)
-            local toX, toZ = MapCoordinates.ToSurface(to.x, to.z)
+            local startTrim, endTrim = 0, 0
+            if i > 1 and runs[i - 1] == first then
+                startTrim = cornerTrim(route, runs[i - 2], first, last, cursor, units)
+            end
+            if runs[i + 2] == last then
+                endTrim = cornerTrim(route, first, last, runs[i + 3], cursor, units)
+            end
+            first = math.max(first, cursor)
+            local fromX, fromZ = MapCoordinates.ToSurface(route[first].x, route[first].z)
+            local toX, toZ = MapCoordinates.ToSurface(route[last].x, route[last].z)
             local x0, y0 = (fromX - originX) * units, (originZ - fromZ) * units
-            local dx, dy = (toX - fromX) * units, (fromZ - toZ) * units
-            local enter, leave = clipAxis(x0, dx, INSET, right, 0, 1)
-            if enter then
-                enter, leave = clipAxis(y0, dy, INSET, bottom, enter, leave)
-                if enter then
-                    local x1, y1 = math.floor(x0 + enter * dx + 0.5), math.floor(y0 + enter * dy + 0.5)
-                    local x2, y2 = math.floor(x0 + leave * dx + 0.5), math.floor(y0 + leave * dy + 0.5)
-                    canvas:AddLine(x1, y1, x2, y2, 3, YELLOW)
-                    count = count + 1
-                end
+            local x1, y1 = (toX - originX) * units, (originZ - toZ) * units
+            local dx, dy = direction(route, first, last)
+            local nx, ny = -dy * HALF_WIDTH, dx * HALF_WIDTH
+            local endX, endY = x1 - dx * endTrim, y1 - dy * endTrim
+            count = count + stroke(canvas, x0 + dx * startTrim, y0 + dy * startTrim,
+                nx, ny, endX, endY, nx, ny, right, bottom)
+            if endTrim > 0 then
+                local ox, oy = direction(route, last, runs[i + 3])
+                count = count + bend(canvas, endX, endY, x1, y1,
+                    x1 + ox * endTrim, y1 + oy * endTrim,
+                    dx, dy, ox, oy, endTrim, right, bottom)
             end
         end
     end

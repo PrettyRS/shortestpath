@@ -28,6 +28,12 @@ function Fixture.Install(namespace)
                     thickness = thickness, colour = colour,
                 }
             end
+            function canvas:AddTriangle(x, y, x1, y1, x2, y2, colour)
+                self.items[#self.items + 1] = {
+                    kind = "triangle", x = x, y = y, x1 = x1, y1 = y1,
+                    x2 = x2, y2 = y2, colour = colour,
+                }
+            end
             function canvas:AddSprite(x, y, width, height, spriteID, uvs, colour)
                 if type(uvs) == "number" then colour, uvs = uvs, nil end
                 self.items[#self.items + 1] = {
@@ -46,6 +52,19 @@ function Fixture.Install(namespace)
     }
     Rect = { new = function(x, y, width, height) return { x = x, y = y, width = width, height = height } end }
     return state
+end
+
+function Fixture.Covers(canvas, x, y)
+    for _, item in ipairs(canvas.items) do
+        if item.kind == "triangle" then
+            local a = (item.x1 - item.x) * (y - item.y) - (item.y1 - item.y) * (x - item.x)
+            local b = (item.x2 - item.x1) * (y - item.y1) - (item.y2 - item.y1) * (x - item.x1)
+            local c = (item.x - item.x2) * (y - item.y2) - (item.y - item.y2) * (x - item.x2)
+            if (a >= -1e-8 and b >= -1e-8 and c >= -1e-8)
+                or (a <= 1e-8 and b <= 1e-8 and c <= 1e-8) then return true end
+        end
+    end
+    return false
 end
 
 return Fixture

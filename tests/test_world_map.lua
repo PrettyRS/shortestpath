@@ -692,7 +692,7 @@ do
     assert(marker.kind == "sprite" and marker.spriteID == 21039
         and math.abs(viewport.xyGlobal.x + marker.x + marker.width / 2 - plugin.pinX - 30) <= 0.5,
         "the requested destination sprite must share the native map's targeting projection")
-    assert(overlayCanvas.items[1].kind == "line",
+    assert(overlayCanvas.items[1].kind == "triangle",
         "the active walking route must appear beneath the destination sprite")
     local clears = overlayCanvas.clears
     Event.Logic.Fire()

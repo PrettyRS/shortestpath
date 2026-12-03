@@ -26,7 +26,7 @@ local icon = assert(marker(canvas))
 assert(icon.spriteID == 21039 and icon.colour == 0xFFFFFFFF
     and icon.x + icon.width / 2 == 48 and icon.y + icon.height / 2 == 48,
     "the requested settings icon must be centred on the selected source tile without tint")
-assert(#canvas.items == 3 and canvas.items[1].kind == "line" and canvas.items[3] == icon,
+assert(canvas.items[1].kind == "triangle" and canvas.items[#canvas.items] == icon,
     "the walking route must render beneath the destination sprite")
 assert(canvas.enabled == false and canvas.clickthrough == true and viewport.enabled,
     "the decorative overlay must not intercept native map input")
@@ -44,7 +44,8 @@ canvas = draw(4, 40, 48)
 assert(marker(canvas).x == 32, "panning must move the destination sprite with the projected tile")
 overlay:SetPath(destination, route, nil, 8)
 canvas = draw()
-assert(overlay.runs == initialRuns and canvas.items[1].x == 36,
+assert(overlay.runs == initialRuns and Fixture.Covers(canvas, 36, 8)
+    and not Fixture.Covers(canvas, 20, 8),
     "route progress must trim the walking preview without rebuilding the collinear runs")
 for _, point in ipairs({ { 0, 48 }, { 100, 48 }, { 48, 0 }, { 48, 100 } }) do
     canvas = draw(4, point[1], point[2])
@@ -86,8 +87,7 @@ do
     local icon = assert(marker(canvas))
     assert(icon.x + icon.width / 2 == 20 and icon.y + icon.height / 2 == 16,
         "Havenhythe source destinations must be marked at their surface-map coordinates")
-    assert(canvas.items[1].kind == "line" and canvas.items[1].x == 16
-        and canvas.items[1].endX == 20 and canvas.items[1].y == 16,
+    assert(Fixture.Covers(canvas, 16, 16) and Fixture.Covers(canvas, 20, 16),
         "Havenhythe route strokes must use the same transform as the destination marker")
     haven:Destroy(viewport)
 end
