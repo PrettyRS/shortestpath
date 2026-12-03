@@ -21,6 +21,9 @@ return {
     },
 
     suppressions = {
+        -- Balancing the Stronghold course log is slower than walking around it.
+        { 2474, 3429, 0, 2474, 3436, 0 },
+        { 2474, 3436, 0, 2474, 3429, 0 },
         { 3603, 3222, 0, 3603, 3222, 1 },
         { 3603, 3222, 1, 3603, 3222, 0 },
         { 3622, 3218, 0, 3622, 3218, 1 },

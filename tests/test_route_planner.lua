@@ -14,6 +14,36 @@ local OrthenDevices = require("src/transports/orthen_devices")
 local MagicCarpets = require("src/transports/magic_carpets")
 local SpellbookScanner = require("src/transports/spellbook_scanner")
 
+do
+    for _, endpoints in ipairs({ { 3429, 3436 }, { 3436, 3429 } }) do
+        local job = assert(RoutePlanner.Start(
+            2474, endpoints[1], 0, 2474, endpoints[2], 0, {
+                useLodestones = false,
+                neighborMask = function(x, z, level)
+                    return Collision.NeighborMask(x, z, level)
+                end,
+            }))
+        assert(job.linkCount == 0 and job.transport == nil,
+            "walking around the Stronghold log must not use an agility-course shortcut")
+        local route
+        for _ = 1, 32 do
+            local routeError, done
+            route, routeError, done = RoutePlanner.Step(job, 1024)
+            assert(not routeError, routeError)
+            if done then break end
+        end
+        assert(route and route[#route].x == 2474
+            and route[#route].z == endpoints[2],
+            "both sides of the Stronghold log must remain reachable by walking")
+        for index = 2, #route do
+            local before, after = route[index - 1], route[index]
+            assert(not after.transition
+                and Collision.CanStep(before.x, before.z, after.x, after.z, 0),
+                "the Stronghold detour must walk around the log using real collision")
+        end
+    end
+end
+
 local orthenUnlocks, orthenUnlockState = OrthenDevices.ReadUnlocks({ VarPlayer = {
     arch_research_orthen_portals_1_completed = { value = 1 },
     arch_research_orthen_portals_2_completed = { value = 1 },
