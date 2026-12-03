@@ -11,6 +11,8 @@ local StandardSpellbook = require("src/transports/standard_spellbook")
 local AncientSpellbook = require("src/transports/ancient_spellbook")
 local LunarSpellbook = require("src/transports/lunar_spellbook")
 local SpellbookScanner = require("src/transports/spellbook_scanner")
+local ItemTeleports = require("src/transports/item_teleports")
+local ItemTeleportSettings = require("src/item_teleport_settings")
 local OrthenDevices = require("src/transports/orthen_devices")
 local WorldMap = require("src/world_map")
 local WorldMapInspector = require("src/world_map_inspector")
@@ -56,6 +58,11 @@ local orthenUnlockState = "unavailable"
 local castableSpellbookTeleports = {}
 local spellbookScanTick = 0
 local spellbookScanState = nil
+local itemState = {
+    available = {}, applied = {}, dirty = true,
+    settings = ItemTeleportSettings.Normalize(nil),
+    nativeProgress = 0, apiProgress = 0, apiRefreshPending = false,
+}
 local linkRequirements = {}
 local routeDebugEnabled = RouteDebug ~= nil
 
@@ -78,6 +85,7 @@ local MAXIMUM_TELEPORT_DISTANCE_SETTING = 250
 local BOOLEAN_SETTING_DEFAULTS = {
     useLodestones = true,
     useSpellbookTeleports = true,
+    useItemTeleports = true,
     useBoatTransports = true,
     useCharterShips = false,
     useSpiritTrees = true,
@@ -272,10 +280,15 @@ end
 local function updateCharacter()
     local player = playerEntity()
     local characterName = player and player.displayName or nil
-    if type(characterName) ~= "string" or characterName == "" then return false end
+    if type(characterName) ~= "string" or characterName == "" then characterName = nil end
     if characterName == activeCharacterName then return false end
 
     activeCharacterName = characterName
+    itemState.settings = ItemTeleportSettings.Normalize(characterName
+        and PersistentDB:GetStructuredData("itemTeleportSettings:" .. characterName) or nil)
+    itemState.available = {}
+    itemState.dirty = true
+    if ui then ui:RefreshItemTeleportSettings() end
     unlockedLodestones = nil
     unlockedOrthenDevices = nil
     orthenUnlockState = "unavailable"
@@ -293,6 +306,20 @@ local function sameUnlocks(left, right)
         if value == true and left[name] ~= true then return false end
     end
     return true
+end
+
+local function refreshItemTeleports(force)
+    if not force and not itemState.dirty then return end
+    itemState.dirty = false
+    itemState.available = activeCharacterName and settings.useItemTeleports
+        and ItemTeleports.ReadAvailable(nil, nil, nil, nil, itemState.settings) or {}
+end
+
+local function saveItemTeleportSettings()
+    if not activeCharacterName then return end
+    itemState.settings = ItemTeleportSettings.Normalize(itemState.settings)
+    PersistentDB:SetStructuredData("itemTeleportSettings:" .. activeCharacterName, itemState.settings)
+    itemState.dirty = true
 end
 
 local function refreshSpellbookTeleports()
@@ -364,11 +391,63 @@ local function updateRouteCursor(coordinate)
     routeCursorExact = bestDistance == 0
 end
 
+local function nearTile(coordinate, x, z, level)
+    return coordinate and coordinate.level == level
+        and math.max(math.abs(coordinate.x - x), math.abs(coordinate.z - z)) <= DESTINATION_CLEAR_RADIUS
+end
+
+-- Only observed physical suffix nodes consume item access. Server routeEnd is
+-- deliberately excluded: it may already point beyond a teleport not yet used.
+local function consumedItemProgress(nodes, transitions, progress, coordinate)
+    if not coordinate then return progress end
+    local nearest, distance = closestPointOnRoute(nodes, coordinate)
+    if not nearest or distance > DESTINATION_CLEAR_RADIUS then return progress end
+    for index = progress + 1, nearest do
+        local transition = transitions and transitions[index] or nodes[index].transition
+        if transition and transition.itemTeleportKey
+            and not nearTile(coordinate, transition.originX, transition.originZ, transition.originLevel) then
+            progress = index
+        end
+    end
+    return progress
+end
+
+local function updateItemProgress(coordinate)
+    itemState.nativeProgress = consumedItemProgress(route, routeTransitions, itemState.nativeProgress, coordinate)
+    itemState.apiProgress = consumedItemProgress(apiHintRoute or {}, nil, itemState.apiProgress, coordinate)
+end
+
+local function lostRouteAccess(nodes, transitions, progress, lost)
+    for index = progress + 1, #nodes do
+        local transition = transitions and transitions[index] or nodes[index].transition
+        if transition and lost[transition.itemTeleportKey] then return true end
+    end
+    return false
+end
+
+local function lostJobAccess(job, lost)
+    if not job then return false end
+    for _, leg in ipairs(job.legs or {}) do
+        if leg.transition and lost[leg.transition.itemTeleportKey] then return true end
+    end
+    return false
+end
+
 local function updateTransportInstruction(
-    routeCoordinates, transitions, cursor, coordinate)
-    for index = cursor + 1, #routeCoordinates do
+    routeCoordinates, transitions, cursor, coordinate, itemProgress)
+    for index = 2, #routeCoordinates do
         local transition = transitions and transitions[index]
             or routeCoordinates[index].transition
+        if transition and transition.itemTeleportKey then
+            if index <= (itemProgress or 0) then
+                transition = nil
+            elseif not coordinate or not itemState.available[transition.itemTeleportKey] then
+                ui:ClearLodestoneInstruction()
+                return false
+            end
+        elseif index <= cursor then
+            transition = nil
+        end
         if transition and (transition.transportID or transition.instruction) then
             if transition.kind == "Lodestone teleport" then
                 ui:SetLodestoneInstruction(transition.name)
@@ -394,7 +473,7 @@ end
 local function updateNativeTransportInstruction(coordinate)
     if not searchJob and #route > 0 then
         updateTransportInstruction(
-            route, routeTransitions, routeCursor, coordinate)
+            route, routeTransitions, routeCursor, coordinate, itemState.nativeProgress)
     end
 end
 
@@ -405,6 +484,7 @@ local function beginRouteSearch(isRetry, reason)
     refreshLodestoneUnlocks()
     refreshOrthenDeviceUnlocks()
     refreshSpellbookTeleports()
+    refreshItemTeleports(true)
     linkRequirements = LinkRequirements.Read()
     if routeDebugEnabled then
         local orthenNames = {}
@@ -430,6 +510,7 @@ local function beginRouteSearch(isRetry, reason)
     route = {}
     routeIndexByPacked = {}
     routeTransitions = {}
+    itemState.nativeProgress = 0
     routeCursor = 1
     routeCursorExact = true
     routeCursorDistance = 0
@@ -491,6 +572,8 @@ local function beginRouteSearch(isRetry, reason)
         useLodestones = settings.useLodestones,
         unlockedLodestones = unlockedLodestones or {},
         useSpellbookTeleports = settings.useSpellbookTeleports,
+        useItemTeleports = settings.useItemTeleports,
+        availableItemTeleports = itemState.available,
         useBoatTransports = settings.useBoatTransports,
         useCharterShips = settings.useCharterShips,
         useSpiritTrees = settings.useSpiritTrees,
@@ -603,6 +686,7 @@ local function advanceRouteSearch()
     end
 
     updateRouteCursor(playerCoordinate())
+    updateItemProgress(physicalPlayerCoordinate())
     worldMap:SetPath(destination, route, routeTransitions, routeCursor)
     updateNativeTransportInstruction(physicalPlayerCoordinate())
     updateCalculationIndicator()
@@ -622,6 +706,7 @@ local function clearRoute()
     route = {}
     routeIndexByPacked = {}
     routeTransitions = {}
+    itemState.nativeProgress = 0
     routeCursor = 1
     routeCursorExact = true
     routeCursorDistance = 0
@@ -666,6 +751,46 @@ ui = RoutefinderUI.new({
     onSpellbookTeleportsChanged = function(enabled)
         setBooleanSetting(
             "useSpellbookTeleports", enabled, "spellbook setting changed")
+    end,
+    getUseItemTeleports = function() return settings.useItemTeleports end,
+    onItemTeleportsChanged = function(enabled)
+        setBooleanSetting("useItemTeleports", enabled)
+        itemState.dirty = true
+    end,
+    getItemTeleportSettings = function() return itemState.settings end,
+    hasItemTeleportCharacter = function() return activeCharacterName ~= nil end,
+    onSpecialisedEquipmentChanged = function(familyID, enabled)
+        updateCharacter()
+        if not activeCharacterName then return end
+        itemState.settings.equipment[familyID] = enabled
+        saveItemTeleportSettings()
+    end,
+    onPassageColourChanged = function(passageIndex, colour)
+        updateCharacter()
+        local profile = activeCharacterName and itemState.settings.passages[passageIndex]
+        if not profile then return false end
+        local validColour = false
+        for _, candidate in ipairs(ItemTeleportSettings.colours) do
+            if candidate == colour then validColour = true end
+        end
+        if not validColour then return false end
+        for index, other in ipairs(itemState.settings.passages) do
+            if index ~= passageIndex and other.colour == colour then return false end
+        end
+        profile.colour = colour
+        saveItemTeleportSettings()
+        return true
+    end,
+    onPassageSlotChanged = function(passageIndex, slotIndex, familyID)
+        updateCharacter()
+        local profile = activeCharacterName and itemState.settings.passages[passageIndex]
+        if not profile or slotIndex < 1 or slotIndex > 6 then return end
+        for index, value in ipairs(profile.slots) do
+            if familyID ~= "" and value == familyID and index ~= slotIndex then return false end
+        end
+        profile.slots[slotIndex] = familyID
+        saveItemTeleportSettings()
+        return true
     end,
     getUseBoatTransports = function() return settings.useBoatTransports end,
     onBoatTransportsChanged = function(enabled)
@@ -813,6 +938,8 @@ local function deactivateApiRoute(clearReason)
     apiVisualOptions = nil
     apiDrawPath = true
     apiRequest = nil
+    itemState.apiProgress = 0
+    itemState.apiRefreshPending = false
     updateCalculationIndicator()
     if not destination then ui:ClearLodestoneInstruction() end
     if clearedPayload then
@@ -824,7 +951,7 @@ end
 -- Starts a core-owned path from start to destination. Search scheduling,
 -- drawing, transport hints, traversal tracking, and cleanup are all handled by
 -- this plugin; options only customise breadcrumb presentation.
-function ShortestPath.Start(startCoordinate, targetCoordinate, options)
+local function startApiRoute(startCoordinate, targetCoordinate, options, fromPlayer, internalRefresh)
     if not startCoordinate or not targetCoordinate then
         return nil, "A start and destination coordinate are required."
     end
@@ -840,6 +967,7 @@ function ShortestPath.Start(startCoordinate, targetCoordinate, options)
     refreshLodestoneUnlocks()
     refreshOrthenDeviceUnlocks()
     refreshSpellbookTeleports()
+    refreshItemTeleports(true)
     local plannerLinkRequirements = LinkRequirements.Read()
     local collisionOptions = {
         linkRequirements = plannerLinkRequirements,
@@ -848,6 +976,8 @@ function ShortestPath.Start(startCoordinate, targetCoordinate, options)
         useLodestones = settings.useLodestones,
         unlockedLodestones = unlockedLodestones or {},
         useSpellbookTeleports = settings.useSpellbookTeleports,
+        useItemTeleports = settings.useItemTeleports,
+        availableItemTeleports = itemState.available,
         useBoatTransports = settings.useBoatTransports,
         useCharterShips = settings.useCharterShips,
         useSpiritTrees = settings.useSpiritTrees,
@@ -888,44 +1018,77 @@ function ShortestPath.Start(startCoordinate, targetCoordinate, options)
         }
     end
     if not job then return nil, routeError end
-    local replacedPayload = apiEventPayload()
-    deactivateApiRoute()
+    local replacedPayload = not internalRefresh and apiEventPayload() or nil
+    local retainedRequest = internalRefresh and apiRequest or nil
+    if not internalRefresh then deactivateApiRoute() end
     apiSearchGeneration = apiSearchGeneration + 1
-    local routeID = apiSearchGeneration
-    job.apiSearchGeneration = routeID
+    local routeID = retainedRequest and retainedRequest.routeID or apiSearchGeneration
+    job.apiSearchGeneration = apiSearchGeneration
     apiSearchJob = job
+    itemState.apiProgress = 0
+    itemState.apiRefreshPending = false
     updateCalculationIndicator()
-    apiDrawPath = options.drawPath ~= false
-    apiVisualOptions = {}
-    for key, value in pairs(options) do
-        if PUBLIC_VISUAL_OPTIONS[key] then apiVisualOptions[key] = value end
+    if not internalRefresh then
+        apiDrawPath = options.drawPath ~= false
+        apiVisualOptions = {}
+        for key, value in pairs(options) do
+            if PUBLIC_VISUAL_OPTIONS[key] then apiVisualOptions[key] = value end
+        end
+        apiRequest = {
+            routeID = routeID,
+            start = { x = startX, z = startZ, level = startCoordinate.level },
+            destination = {
+                x = targetX,
+                z = targetZ,
+                level = targetCoordinate.level,
+            },
+        }
+        apiRequest.fromPlayer = fromPlayer == true
     end
-    apiRequest = {
-        routeID = routeID,
-        start = { x = startX, z = startZ, level = startCoordinate.level },
-        destination = {
-            x = targetX,
-            z = targetZ,
-            level = targetCoordinate.level,
-        },
-    }
     if replacedPayload then
         replacedPayload.reason = "replaced"
         emitRouteCleared(replacedPayload)
     end
-    if apiRequest and apiRequest.routeID == routeID then
+    if not internalRefresh and apiRequest and apiRequest.routeID == routeID then
         emitRouteStarted(apiEventPayload())
     end
     return true
 end
 
+function ShortestPath.Start(startCoordinate, targetCoordinate, options)
+    return startApiRoute(startCoordinate, targetCoordinate, options, false)
+end
+
+local function refreshApiRoute()
+    if not apiRequest then return end
+    apiSearchGeneration = apiSearchGeneration + 1
+    apiSearchJob, apiHintRoute, apiPathRoute = nil, nil, nil
+    itemState.apiProgress = 0
+    itemState.apiRefreshPending = true
+    ui:ClearLodestoneInstruction()
+    local physical = apiRequest.fromPlayer and physicalPlayerCoordinate() or nil
+    local start = physical or apiRequest.start
+    if apiRequest.fromPlayer and not physical then
+        updateCalculationIndicator()
+        return
+    end
+    local ok, routeError = startApiRoute(start, apiRequest.destination, nil, apiRequest.fromPlayer, true)
+    if not ok then
+        local payload = apiEventPayload()
+        deactivateApiRoute()
+        payload.error = tostring(routeError)
+        emitRouteFailed(payload)
+    end
+end
+
 function ShortestPath.StartFromPlayer(targetCoordinate, options)
     local coordinate = physicalPlayerCoordinate()
     if not coordinate then return nil, "The player position is not available." end
-    return ShortestPath.Start(coordinate, targetCoordinate, options)
+    return startApiRoute(coordinate, targetCoordinate, options, true)
 end
 
 local function advanceApiSearch()
+    if itemState.apiRefreshPending then refreshApiRoute() end
     local job = apiSearchJob
     if not job then return end
     if job.apiPendingStart then
@@ -950,9 +1113,11 @@ local function advanceApiSearch()
     local completedRoute, routeError, done = RoutePlanner.Step(
         job, SEARCH_EXPANSIONS_PER_FRAME)
     if not done then return end
+    if job.apiSearchGeneration ~= apiSearchGeneration or apiSearchJob ~= job then return end
     apiSearchJob = nil
     if completedRoute and job.apiSearchGeneration == apiSearchGeneration then
         apiHintRoute = completedRoute
+        updateItemProgress(physicalPlayerCoordinate())
         if apiDrawPath then apiPathRoute = completedRoute end
         if apiRequest and #completedRoute > 0 then
             apiRequest.resolvedDestination = copyCoordinate(
@@ -1042,14 +1207,66 @@ function ShortestPath.ClearPath()
 end
 
 Event.SettingsLayerReady.Subscribe("routefinder_mount_settings", function(event)
+    updateCharacter()
     ui:MountSettings(event.component)
 end)
 
+
+local function applyItemAvailability()
+    refreshItemTeleports(false)
+    if itemState.applied == itemState.available then return end
+    if sameUnlocks(itemState.applied, itemState.available) then
+        itemState.applied = itemState.available
+        return
+    end
+    local physical = physicalPlayerCoordinate()
+    updateItemProgress(physical)
+    local lost, added = {}, false
+    for key in pairs(itemState.applied) do
+        if not itemState.available[key] then lost[key] = true end
+    end
+    for key in pairs(itemState.available) do
+        if not itemState.applied[key] then added = true end
+    end
+    -- Losses wait for physical mapping, but never leave a stale item hint.
+    if not physical and playerEntity() then
+        ui:ClearLodestoneInstruction()
+        if apiRequest and apiRequest.fromPlayer and (added
+            or lostJobAccess(apiSearchJob, lost)
+            or lostRouteAccess(apiHintRoute or {}, nil, itemState.apiProgress, lost)) then
+            refreshApiRoute()
+        end
+        return
+    end
+    itemState.applied = itemState.available
+    if destination and (added or pendingRouteSearch
+        or lostJobAccess(searchJob and searchJob.pathfinder, lost)
+        or lostRouteAccess(route, routeTransitions, itemState.nativeProgress, lost)) then
+        beginRouteSearch(false, "available teleport items changed")
+    end
+    if apiRequest and (added or itemState.apiRefreshPending
+        or (apiSearchJob and apiSearchJob.apiPendingStart)
+        or lostJobAccess(apiSearchJob, lost)
+        or lostRouteAccess(apiHintRoute or {}, nil, itemState.apiProgress, lost)) then
+        refreshApiRoute()
+    end
+end
+
+local function inventoryChanged(event)
+    local backpack, worn = ItemTeleports.ContainerIDs()
+    local containerID = event and event.inv and event.inv.id
+    if containerID and (containerID == backpack or containerID == worn) then itemState.dirty = true end
+end
+
+Event.InventoryAdded.Subscribe("routefinder_item_inventory_added", inventoryChanged)
+Event.InventoryUpdated.Subscribe("routefinder_item_inventory_updated", inventoryChanged)
+Event.InventoryRemoved.Subscribe("routefinder_item_inventory_removed", inventoryChanged)
 
 Event.Logic.Subscribe("routefinder_advance_route", function(logicEvent)
     ui:AdvanceLogicTick(logicEvent)
     updateDestinationLifecycle()
     local characterChanged = updateCharacter()
+    applyItemAvailability()
     spellbookScanTick = spellbookScanTick + 1
     local spellsChanged = false
     if spellbookScanState ~= "live" or spellbookScanTick % 10 == 1 then
@@ -1078,9 +1295,12 @@ Event.Logic.Subscribe("routefinder_advance_route", function(logicEvent)
 end)
 
 Event.ServerLogic.Subscribe("routefinder_update_route", function()
+    itemState.dirty = true
+    updateCharacter()
     local player = playerEntity()
     if not player then
         ui:ClearPlayerPosition()
+        ui:ClearLodestoneInstruction()
         DestinationHint.Clear()
         worldMap:SetPath(nil)
         return
@@ -1089,8 +1309,10 @@ Event.ServerLogic.Subscribe("routefinder_update_route", function()
         player.coordGrid)
     if not physicalMappingReady then
         DestinationHint.Clear()
+        ui:ClearLodestoneInstruction()
         return
     end
+    updateItemProgress(physicalCoordinate)
     ui:SetPlayerPosition(physicalCoordinate)
     updateDestinationHint(player, physicalCoordinate)
     if apiHintRoute and #apiHintRoute > 0 then
@@ -1117,7 +1339,7 @@ Event.ServerLogic.Subscribe("routefinder_update_route", function()
                     apiHintRoute, apiCursorCoordinate)
                 if apiCursor then
                     updateTransportInstruction(
-                        apiHintRoute, nil, apiCursor, physicalCoordinate)
+                        apiHintRoute, nil, apiCursor, physicalCoordinate, itemState.apiProgress)
                 end
             end
         end
@@ -1186,11 +1408,15 @@ Event.Draw.Subscribe("routefinder_draw_breadcrumbs", function(drawEvent)
 end)
 
 function PluginShutdown()
+    ItemTeleports.ClearCachedContainerIDs()
     DestinationHint.Clear()
     Event.SettingsLayerReady.Unsubscribe("routefinder_mount_settings")
     Event.Logic.Unsubscribe("routefinder_advance_route")
     Event.ServerLogic.Unsubscribe("routefinder_update_route")
     Event.Draw.Unsubscribe("routefinder_draw_breadcrumbs")
+    Event.InventoryAdded.Unsubscribe("routefinder_item_inventory_added")
+    Event.InventoryUpdated.Unsubscribe("routefinder_item_inventory_updated")
+    Event.InventoryRemoved.Unsubscribe("routefinder_item_inventory_removed")
     worldMapMenu:Destroy()
     worldMap:Destroy()
     menuInspector:Destroy()
@@ -1199,6 +1425,11 @@ function PluginShutdown()
     apiHintRoute = nil
     apiVisualOptions = nil
     apiRequest = nil
+    apiSearchGeneration = apiSearchGeneration + 1
+    itemState = { available = {}, applied = {}, settings = {}, nativeProgress = 0, apiProgress = 0 }
+    activeCharacterName = nil
+    searchJob, pendingRouteSearch = nil, nil
+    regionSourcesByPhysicalZone = {}
     for _, clearListeners in ipairs(publicEventClearers) do clearListeners() end
     Breadcrumb.Reset()
     ui:Destroy()

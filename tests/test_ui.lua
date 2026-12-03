@@ -10,6 +10,9 @@ local nativeParent = {
 local buttons = {}
 local settingsTitles = {}
 local settingsCheckboxes = {}
+local settingsCombos = {}
+local settingsTexts = {}
+local settingsCollapses = {}
 local sliderOptions
 local tooltipOptions
 local tooltip
@@ -33,16 +36,106 @@ local function textComponent(options)
     })
 end
 
-local function addFlowComponent(view, kind, options, text)
+local function addFlowComponent(host, kind, options, text)
     options = options or {}
     assert(options.y == nil and not options.absolute, "native settings controls must remain in scrollable flow")
-    local heights = { title = 34, text = 28, checkbox = 44, slider = 40, button = 44 }
+    local heights = { title = 34, text = 28, checkbox = 44, slider = 40, button = 44, combo = 40,
+        collapse = 36, tabs = options.height }
     local component = text and textComponent({ text = text }) or {}
-    component.y = view.contentHeight
+    component.owner = host
+    component.y = host.contentHeight
     component.height = heights[kind]
-    view.contentHeight = view.contentHeight + component.height
-    view.scrollbarVisible = view.contentHeight > view.height
+    host.contentHeight = host.contentHeight + component.height
+    host.scrollbarVisible = host.scrollable and host.contentHeight > host.height
     return component
+end
+
+local function flowHost(height, scrollable)
+    local host = { height = height, contentHeight = 0, scrollY = 0, scrollable = scrollable ~= false,
+        scrollbarVisible = false, collapses = {} }
+    function host:ScrollBy(delta)
+        assert(self.scrollable)
+        self.scrollY = math.max(0, math.min(math.max(0, self.contentHeight - self.height), self.scrollY + delta))
+    end
+    function host:AddTitle(value)
+        local title = type(value) == "string" and value or value.text
+        local component = addFlowComponent(self, "title", type(value) == "table" and value or nil, title)
+        settingsTitles[#settingsTitles + 1] = component
+        return component
+    end
+    function host:AddText(value)
+        local text = type(value) == "string" and value or value.text
+        local component = addFlowComponent(self, "text", type(value) == "table" and value or nil, text)
+        settingsTexts[#settingsTexts + 1] = component
+        return component
+    end
+    function host:AddCheckboxButton(choices, options)
+        local control = addFlowComponent(self, "checkbox", options)
+        control.choice = choices[1]
+        control.options = options
+        control.disabled = options.disabled == true
+        function control:SetSelected(value, selected, notify)
+            assert(value == choices[1].value)
+            self.choice.selected = selected
+            if notify then self.options.onChange(self, selected and { value } or {}) end
+        end
+        function control:SetDisabled(disabled) self.disabled = disabled end
+        settingsCheckboxes[choices[1].value] = control
+        return control
+    end
+    function host:AddComboBox(options)
+        local combo = addFlowComponent(self, "combo", options)
+        combo.entries = options.entries
+        combo.options = options
+        combo.selectedID = options.selectedID
+        combo.disabled = options.disabled == true
+        function combo:Select(selectedID, notify)
+            for _, entry in ipairs(self.entries) do
+                if entry.id == selectedID then
+                    self.selectedID = selectedID
+                    if notify then self.options.onChange(self, selectedID, entry.label, "selected") end
+                    return true
+                end
+            end
+            return false
+        end
+        function combo:SetDisabled(disabled) self.disabled = disabled end
+        settingsCombos[#settingsCombos + 1] = combo
+        return combo
+    end
+    function host:AddSlider(options)
+        sliderOptions = options
+        return addFlowComponent(self, "slider", options)
+    end
+    function host:AddSimpleButton(label, callback, options)
+        buttons[label] = { callback = callback, owner = self }
+        return addFlowComponent(self, "button", options)
+    end
+    function host:AddCollapseButton(label, options)
+        local section = flowHost(0, false)
+        section.label = label
+        section.options = options
+        section.owner = self
+        section.expanded = options.expanded ~= false
+        section.disabled = options.disabled == true
+        section.header = addFlowComponent(self, "collapse", options)
+        self.collapses[#self.collapses + 1] = section
+        function section:SetExpanded(expanded)
+            expanded = expanded == true
+            if self.expanded == expanded then return end
+            self.owner.contentHeight = self.owner.contentHeight + (expanded and self.contentHeight or -self.contentHeight)
+            self.owner.scrollbarVisible = self.owner.contentHeight > self.owner.height
+            self.expanded = expanded
+            if self.options.onToggle then self.options.onToggle(self, expanded) end
+        end
+        function section:Toggle()
+            if not self.disabled then self:SetExpanded(not self.expanded) end
+        end
+        function section:SetDisabled(disabled) self.disabled = disabled end
+        settingsCollapses[#settingsCollapses + 1] = section
+        return section
+    end
+    return host
 end
 
 ui = { Interfaces = { GetComponent = function() return {} end } }
@@ -66,47 +159,52 @@ prettyui = {
             viewOptions = options
             settingsTitles = {}
             settingsCheckboxes = {}
+            settingsCombos = {}
+            settingsTexts = {}
+            settingsCollapses = {}
             buttons = {}
-            local instance = {
-                width = options.width,
-                height = options.height,
-                contentHeight = 0,
-                scrollY = 0,
-                scrollbarVisible = false,
-                resizes = 0,
-                SetSize = function(self, width, height)
-                    self.width, self.height = width, height
-                    self.scrollbarVisible = self.contentHeight > height
-                    self.scrollY = math.min(self.scrollY, math.max(0, self.contentHeight - height))
-                    self.resizes = self.resizes + 1
-                end,
-                ScrollBy = function(self, delta)
-                    assert(options.scrollable ~= false)
-                    self.scrollY = math.max(0, math.min(self.contentHeight - self.height, self.scrollY + delta))
-                end,
-                AddTitle = function(self, value)
-                    local title = type(value) == "string" and value or value.text
-                    settingsTitles[#settingsTitles + 1] = title
-                    return addFlowComponent(self, "title", type(value) == "table" and value or nil, title)
-                end,
-                AddText = function(self, value)
-                    local text = type(value) == "string" and value or value.text
-                    return addFlowComponent(self, "text", type(value) == "table" and value or nil, text)
-                end,
-                AddCheckboxButton = function(self, choices, controlOptions)
-                    settingsCheckboxes[choices[1].value] = { choice = choices[1], options = controlOptions }
-                    return addFlowComponent(self, "checkbox", controlOptions)
-                end,
-                AddSlider = function(self, controlOptions)
-                    sliderOptions = controlOptions
-                    return addFlowComponent(self, "slider", controlOptions)
-                end,
-                AddSimpleButton = function(self, label, callback, controlOptions)
-                    buttons[label] = callback
-                    return addFlowComponent(self, "button", controlOptions)
-                end,
-                Destroy = function(self) self.destroyed = true end,
-            }
+            local instance = flowHost(options.height, options.scrollable)
+            instance.width = options.width
+            instance.resizes = 0
+            function instance:SetSize(width, height)
+                self.width, self.height = width, height
+                self.resizes = self.resizes + 1
+            end
+            function instance:AddTabs(entries, tabOptions)
+                assert(#entries == 4 and tabOptions.height > 0)
+                local tabs = addFlowComponent(self, "tabs", tabOptions)
+                tabs.entries, tabs.options = entries, tabOptions
+                tabs.pages = {}
+                tabs.activeIndex = tabOptions.activeIndex or 1
+                for index = 1, #entries do
+                    local page = flowHost(tabOptions.height - 40, entries[index].scrollable)
+                    page.owner = tabs
+                    page.visible = index == tabs.activeIndex
+                    tabs.pages[index] = page
+                end
+                function tabs:GetPage(index) return self.pages[index] end
+                function tabs:GetActiveIndex() return self.activeIndex end
+                function tabs:SetActive(index, notify)
+                    self.activeIndex = index
+                    for pageIndex, page in ipairs(self.pages) do page.visible = pageIndex == index end
+                    if notify and self.options.onChange then
+                        self.options.onChange(self, index, self.entries[index], self.pages[index])
+                    end
+                end
+                function tabs:Destroy()
+                    self.destroyed = true
+                    for _, page in ipairs(self.pages) do
+                        page.destroyed = true
+                        for _, section in ipairs(page.collapses) do section.destroyed = true end
+                    end
+                end
+                self.tabs = tabs
+                return tabs
+            end
+            function instance:Destroy()
+                self.destroyed = true
+                if self.tabs then self.tabs:Destroy() end
+            end
             viewInstance = instance
             return instance
         end,
@@ -130,6 +228,17 @@ local currentPlayerEntity = { isValid = true, position = { x = 3200.25, z = 3201
 local changedTransportSettings = {}
 local selectedTeleportDistance
 local inspections = 0
+local ItemTeleportCatalogue = require("data/curated/item_teleports")
+local ItemTeleportSettings = require("src/item_teleport_settings")
+local activeCharacter = "A"
+local characterSettings = {
+    A = ItemTeleportSettings.Normalize(nil),
+    B = ItemTeleportSettings.Normalize(nil),
+}
+local changedItemSettings = {}
+local function recordItemChange(kind, ...)
+    changedItemSettings[#changedItemSettings + 1] = { kind, ... }
+end
 local RoutefinderUI = require("src/ui")
 local view = RoutefinderUI.new({
     getPlayerEntity = function() return currentPlayerEntity end,
@@ -150,6 +259,31 @@ local view = RoutefinderUI.new({
     onOrthenDevicesChanged = function(value) changedTransportSettings.orthen_devices = value end,
     getUseMagicCarpets = function() return true end,
     onMagicCarpetsChanged = function(value) changedTransportSettings.magic_carpets = value end,
+    getUseItemTeleports = function() return true end,
+    onItemTeleportsChanged = function(value) changedTransportSettings.items = value end,
+    hasItemTeleportCharacter = function() return activeCharacter ~= nil end,
+    getItemTeleportSettings = function() return characterSettings[activeCharacter] end,
+    onSpecialisedEquipmentChanged = function(familyID, enabled)
+        recordItemChange("equipment", familyID, enabled)
+        characterSettings[activeCharacter].equipment[familyID] = enabled
+    end,
+    onPassageColourChanged = function(index, colour)
+        for otherIndex, profile in ipairs(characterSettings[activeCharacter].passages) do
+            if otherIndex ~= index and profile.colour == colour then return false end
+        end
+        recordItemChange("colour", index, colour)
+        characterSettings[activeCharacter].passages[index].colour = colour
+        return true
+    end,
+    onPassageSlotChanged = function(index, slotIndex, familyID)
+        local slots = characterSettings[activeCharacter].passages[index].slots
+        for otherIndex, existing in ipairs(slots) do
+            if otherIndex ~= slotIndex and familyID ~= "" and familyID == existing then return false end
+        end
+        recordItemChange("slot", index, slotIndex, familyID)
+        slots[slotIndex] = familyID
+        return true
+    end,
     getMinimumTeleportDistance = function() return 100 end,
     onMinimumTeleportDistanceChanged = function(value) selectedTeleportDistance = value end,
 })
@@ -159,29 +293,32 @@ local function testNativeSettings()
     view:MountSettings(nativeParent)
     local original = viewInstance
     assert(mountedParent == nativeParent)
-    assert(viewOptions.categoryID == "auto" and viewOptions.scrollable ~= false)
-    assert(original.width == nativeParent.width and original.height == nativeParent.height,
-        "the mounted view must use the actual native settings panel size")
-    assert(original.scrollbarVisible, "transport settings should scroll within a short native panel")
+    assert(viewOptions.categoryID == "auto" and viewOptions.scrollable == false)
+    assert(original.width == nativeParent.width and original.height == nativeParent.height)
+    assert(original.scrollY == 0 and not original.scrollbarVisible)
+    assert(view.tabs.owner == original and view.tabs.options.height <= nativeParent.height)
     assert(view.menuInspectionText.content == "Capture armed")
     view:MountSettings(nativeParent)
-    assert(original.destroyed and viewInstance ~= original,
-        "a repeated ready event must rebuild children cleared by the native host")
-    assert(view.menuInspectionText.content == "Capture armed",
-        "capture instructions must survive native layer remounting")
+    assert(original.destroyed and original.tabs.destroyed and viewInstance ~= original,
+        "a repeated ready event must rebuild all tab pages")
+    assert(view.menuInspectionText.content == "Capture armed")
     view:AdvanceLogicTick()
-    assert(viewInstance.resizes == 0, "unchanged panel dimensions should not trigger layout work")
+    assert(viewInstance == view.view, "unchanged panel dimensions should not trigger a remount")
+    view.tabs:SetActive(2, false)
+    view.passageEditors[2].section:Toggle()
+    local beforeResize = viewInstance
     nativeParent.width, nativeParent.height = 300, 140
     view:AdvanceLogicTick()
-    assert(viewInstance.width == 300 and viewInstance.height == 140,
-        "native panel resizing must resize the mounted view")
-    assert(viewInstance.scrollbarVisible, "a short settings panel must stay scrollable")
-    viewInstance:ScrollBy(1000)
-    assert(viewInstance.scrollY > 0)
-    assert(view.menuInspectionText.y + view.menuInspectionText.height <= viewInstance.scrollY + viewInstance.height,
-        "the diagnostic status must be reachable by scrolling")
+    assert(beforeResize.destroyed and viewInstance ~= beforeResize)
+    assert(viewInstance.width == 300 and viewInstance.height == 140)
+    assert(view.tabs.options.height <= 140 and view.tabs:GetActiveIndex() == 2)
+    assert(view.passageEditors[2].section.expanded)
+    local passagePage = view.tabs:GetPage(2)
+    assert(passagePage.scrollbarVisible, "expanded Passage controls must scroll inside their tab")
+    passagePage:ScrollBy(passagePage.contentHeight)
+    assert(passagePage.scrollY > 0 and viewInstance.scrollY == 0)
     view:AdvanceLogicTick()
-    assert(viewInstance.resizes == 1, "the resized panel should settle without repeated layouts")
+    assert(viewInstance.width == 300, "a settled panel must not remount again")
     nativeParent.visibleGlobal = false
     nativeParent.width = 0
     view:AdvanceLogicTick()
@@ -190,16 +327,31 @@ local function testNativeSettings()
     nativeParent.width, nativeParent.height = 520, 400
     view:AdvanceLogicTick()
     assert(viewInstance.width == 520 and viewInstance.height == 400)
+    assert(view.tabs.options.height <= 400 and view.tabs:GetActiveIndex() == 2)
+    assert(view.passageEditors[2].section.expanded)
 end
 
 local function testSettings()
-    assert(#settingsTitles == 3)
-    assert(settingsTitles[1] == "Teleports")
-    assert(settingsTitles[2] == "Transports")
-    assert(settingsTitles[3] == "Diagnostics")
+    local tabs = view.tabs
+    assert(#tabs.entries == 4)
+    for index, label in ipairs({ "Teleports", "Passages", "Transports", "Diagnostics" }) do
+        assert(tabs.entries[index].text == label)
+        assert(settingsTitles[index].content == (index == 2 and "Passage of the Abyss" or label))
+        assert(settingsTitles[index].owner == tabs:GetPage(index))
+        assert(tabs:GetPage(index).scrollable)
+    end
+    for index = 1, 4 do
+        tabs:SetActive(index, false)
+        for pageIndex = 1, 4 do
+            assert(tabs:GetPage(pageIndex).visible == (pageIndex == index))
+        end
+    end
+    assert(view.teleportDistanceSlider.owner == tabs:GetPage(1))
+    assert(view.menuInspectionText.owner == tabs:GetPage(4))
     local expected = {
         lodestones = false,
         spellbooks = true,
+        items = true,
         boats = true,
         charters = false,
         spirit_trees = true,
@@ -209,6 +361,9 @@ local function testSettings()
     }
     for value, initial in pairs(expected) do
         local control = assert(settingsCheckboxes[value], "missing transport preference " .. value)
+        local page = (value == "boats" or value == "charters" or value == "spirit_trees"
+            or value == "fairy_rings" or value == "orthen_devices" or value == "magic_carpets") and 3 or 1
+        assert(control.owner == tabs:GetPage(page), "transport toggle on wrong page: " .. value)
         assert(control.choice.selected == initial)
         assert(type(control.options.tooltip) == "string" and #control.options.tooltip > 0)
         control.options.onChange(nil, initial and {} or { value })
@@ -226,8 +381,188 @@ local function testSettings()
     assert(sliderOptions.tooltip == "Do not suggest teleports when the destination is within this many tiles.")
 end
 
+local function testItemSettingsControls()
+    local specialised = {}
+    for _, family in ipairs(ItemTeleportCatalogue.families) do
+        if family.specialised then
+            specialised[#specialised + 1] = family
+            local toggle = assert(settingsCheckboxes[family.id])
+            assert(toggle.owner == view.tabs:GetPage(1))
+            assert(toggle.choice.text == "Use " .. family.label)
+            assert(toggle.choice.selected and not toggle.disabled)
+        end
+    end
+    assert(#specialised > 1, "catalogue should offer independent specialised equipment choices")
+    assert(settingsCheckboxes.items.choice.text == "Use teleport items")
+    assert(settingsCheckboxes.items.options.tooltip == "Uses teleport items in your backpack or worn equipment.")
+    assert(settingsCheckboxes.items.choice.selected)
+    assert(#settingsTitles == 4, "settings have four tabbed sections")
+    settingsCheckboxes.items.options.onChange(nil, {})
+    assert(changedTransportSettings.items == false)
+    local captions = {}
+    for _, component in ipairs(settingsTexts) do
+        captions[component.content] = component
+        assert(not component.content:lower():find("ready"), "no charge confirmation control or wording")
+    end
+    assert(captions["Specialised equipment"].owner == view.tabs:GetPage(1))
+    assert(captions["Contents are configured manually; charges are assumed available."].owner
+        == view.tabs:GetPage(2))
+    assert(captions["Choose a different colour for each Passage of the Abyss."].owner
+        == view.tabs:GetPage(2))
+    for value, control in pairs(settingsCheckboxes) do
+        assert(not value:find("ready") and control.owner ~= view.tabs:GetPage(2))
+    end
+
+    local first = specialised[1].id
+    local second = specialised[2].id
+    settingsCheckboxes[first].options.onChange(nil, {})
+    assert(characterSettings.A.equipment[first] == false)
+    assert(settingsCheckboxes[first].choice.selected == false)
+    assert(settingsCheckboxes[second].choice.selected == true)
+    settingsCheckboxes[first].options.onChange(nil, { first })
+    assert(settingsCheckboxes[first].choice.selected)
+    assert(changedItemSettings[#changedItemSettings][1] == "equipment")
+    return first, specialised
+end
+
+local function testPassageSettings()
+    local editors = assert(view.passageEditors)
+    local page = view.tabs:GetPage(2)
+    assert(#settingsCollapses == 2 and #editors == 2)
+    assert(#settingsCombos == 14, "two six-slot editors and two colour selectors")
+    local labels = {}
+    for _, family in ipairs(ItemTeleportCatalogue.families) do labels[family.id] = family.label end
+    for passageIndex, editor in ipairs(editors) do
+        local section = editor.section
+        if section.expanded then section:Toggle() end
+        assert(not section.expanded and section.owner == page)
+        assert(section.label == "Passage of the Abyss " .. passageIndex)
+        assert(section.options.expanded == false)
+        assert(editor.index == passageIndex)
+        assert(editor.colourSelect.owner == section)
+        assert(editor.statusText.owner == section)
+        assert(editor.colourSelect.selectedID == passageIndex and not editor.colourSelect.disabled)
+        for colourIndex, colour in ipairs(ItemTeleportSettings.colours) do
+            local entry = editor.colourSelect.entries[colourIndex]
+            assert(entry.id == colourIndex and entry.order == colourIndex and entry.label == colour)
+        end
+        assert(#editor.slotSelects == 6)
+        for slotIndex, combo in ipairs(editor.slotSelects) do
+            assert(combo.owner == section)
+            assert(combo.entries[1].id == 0 and combo.entries[1].label == "Empty")
+            for choiceIndex, familyID in ipairs(ItemTeleportSettings.jewellery) do
+                local choice = combo.entries[choiceIndex + 1]
+                assert(choice.id == choiceIndex and choice.order == choiceIndex and choice.label == labels[familyID])
+            end
+            assert(combo.selectedID == 0 and not combo.disabled)
+            assert(settingsCombos[(passageIndex - 1) * 7 + slotIndex + 1] == combo)
+        end
+        section:Toggle()
+        assert(section.expanded and editor.expanded and page.scrollbarVisible)
+        section:Toggle()
+        assert(not section.expanded and not editor.expanded)
+    end
+    assert(editors[1].section ~= editors[2].section)
+    assert(not settingsCheckboxes.ready and not settingsCheckboxes["Ready to use"])
+end
+
+local function testPassageInteractions()
+    local first, second = view.passageEditors[1], view.passageEditors[2]
+    local red, purple = characterSettings.A.passages[1], characterSettings.A.passages[2]
+    assert(red.colour == "red" and purple.colour == "purple")
+    local ringID = ItemTeleportSettings.jewellery[8]
+    first.slotSelects[2]:Select(8, true)
+    assert(red.slots[2] == ringID and red.slots[1] == "" and purple.slots[2] == "")
+    assert(changedItemSettings[#changedItemSettings][4] == ringID)
+    local before = #changedItemSettings
+    first.slotSelects[3]:Select(8, true)
+    assert(#changedItemSettings == before and first.slotSelects[3].selectedID == 0)
+    assert(first.statusText.content == "Each jewellery type can appear only once per Passage.")
+    first.slotSelects[3]:Select(1, true)
+    assert(red.slots[3] == "amulet_of_glory" and first.statusText.content == "")
+    first.slotSelects[3]:Select(8, true)
+    assert(first.slotSelects[3].selectedID == 1 and red.slots[3] == "amulet_of_glory")
+    assert(first.statusText.content == "Each jewellery type can appear only once per Passage.")
+    first.slotSelects[3]:Select(2, true)
+    assert(first.statusText.content == "")
+    first.slotSelects[3]:Select(1, true)
+    local slotCallback = view.callbacks.onPassageSlotChanged
+    view.callbacks.onPassageSlotChanged = function() return false end
+    first.slotSelects[5]:Select(3, true)
+    assert(first.slotSelects[5].selectedID == 0 and red.slots[5] == "")
+    view.callbacks.onPassageSlotChanged = slotCallback
+
+    for choiceIndex = 1, #ItemTeleportSettings.jewellery do
+        second.slotSelects[1]:Select(choiceIndex, true)
+        assert(purple.slots[1] == ItemTeleportSettings.jewellery[choiceIndex])
+        assert(second.slotSelects[1].selectedID == choiceIndex and red.slots[1] == "")
+    end
+    second.slotSelects[1]:Select(0, true)
+    assert(purple.slots[1] == "" and #purple.slots == 6)
+    second.slotSelects[4]:Select(2, true)
+    assert(purple.slots[4] == "combat_bracelet" and red.slots[4] == "")
+
+    before = #changedItemSettings
+    second.colourSelect:Select(1, true)
+    assert(#changedItemSettings == before and purple.colour == "purple")
+    assert(second.colourSelect.selectedID == 2)
+    local colourCallback = view.callbacks.onPassageColourChanged
+    view.callbacks.onPassageColourChanged = function() return false end
+    second.colourSelect:Select(4, true)
+    assert(second.colourSelect.selectedID == 2 and purple.colour == "purple")
+    view.callbacks.onPassageColourChanged = colourCallback
+    assert(second.statusText.content == "Each Passage must have a different colour.")
+    second.colourSelect:Select(3, true)
+    assert(purple.colour == "green" and red.colour == "red")
+    assert(second.statusText.content == "" and second.colourSelect.selectedID == 3)
+    first.colourSelect:Select(3, true)
+    assert(first.colourSelect.selectedID == 1 and red.colour == "red")
+    assert(first.statusText.content == "Each Passage must have a different colour.")
+    first.colourSelect:Select(4, true)
+    assert(red.colour == "yellow" and first.statusText.content == "")
+    assert(first.slotSelects[2].selectedID == 8 and second.slotSelects[4].selectedID == 2)
+end
+
+local function testCharacterLogout(first, specialised)
+    local editors = view.passageEditors
+    activeCharacter = "B"
+    view:RefreshItemTeleportSettings()
+    assert(editors[1].colourSelect.selectedID == 1 and editors[2].colourSelect.selectedID == 2)
+    assert(editors[1].slotSelects[2].selectedID == 0 and editors[2].slotSelects[4].selectedID == 0)
+    assert(settingsCheckboxes[first].choice.selected)
+    editors[1].slotSelects[4]:Select(2, true)
+    assert(characterSettings.B.passages[1].slots[4] == "combat_bracelet")
+    assert(characterSettings.A.passages[1].slots[4] == "")
+    activeCharacter = nil
+    view:RefreshItemTeleportSettings()
+    for _, editor in ipairs(editors) do
+        assert(editor.section.disabled and editor.colourSelect.disabled)
+        local expanded = editor.section.expanded
+        editor.section:Toggle()
+        assert(editor.section.expanded == expanded, "disabled sections cannot expand")
+        assert(editor.statusText.content == "Log in to configure teleport items.")
+        for _, combo in ipairs(editor.slotSelects) do assert(combo.disabled and combo.selectedID == 0) end
+    end
+    for _, family in ipairs(specialised) do
+        assert(settingsCheckboxes[family.id].disabled and not settingsCheckboxes[family.id].choice.selected)
+    end
+    assert(not settingsCheckboxes.items.disabled, "global master switch stays usable")
+    local before = #changedItemSettings
+    editors[1].slotSelects[2]:Select(8, true)
+    settingsCheckboxes[first].options.onChange(nil, {})
+    editors[2].colourSelect:Select(4, true)
+    assert(#changedItemSettings == before, "callbacks must not save without a character")
+    assert(characterSettings.B.passages[1].slots[2] == "")
+    activeCharacter = "A"
+    view:RefreshItemTeleportSettings()
+    assert(not editors[1].colourSelect.disabled and editors[1].colourSelect.selectedID == 4)
+    assert(editors[1].slotSelects[2].selectedID == 8)
+    assert(editors[2].colourSelect.selectedID == 3 and editors[2].slotSelects[4].selectedID == 2)
+end
+
 local function testDiagnostics()
-    buttons["Inspect world map"]()
+    assert(buttons["Inspect world map"].owner == view.tabs:GetPage(4))
+    buttons["Inspect world map"].callback()
     assert(inspections == 1, "the inspector button should arm a capture")
     view:SetMenuInspectionStatus("Right-click a map tile")
     assert(view.menuInspectionText.content == "Right-click a map tile")
@@ -310,13 +645,21 @@ local function testTeardownAndRebuild()
         and not indicator.destroyed and not message.destroyed,
         "remounting native settings must not dismiss player-anchored route feedback")
     assert(view.menuInspectionText.content == "Inspection remains")
+    assert(#settingsCombos == 14 and #settingsCollapses == 2)
+    assert(view.passageEditors[1].slotSelects[2].selectedID == 8)
+    assert(view.passageEditors[2].slotSelects[4].selectedID == 2)
+    assert(view.passageEditors[1].colourSelect.selectedID == 4)
     local settings = viewInstance
+    local tabs = view.tabs
+    local sections = settingsCollapses
     view:Destroy()
     assert(instruction.destroyed and indicator.destroyed and message.destroyed)
     assert(logicCallbacks.routefinder_ephemeral_player_message == nil)
-    assert(settings.destroyed)
-    assert(view.view == nil and view.settingsPanel == nil)
+    assert(settings.destroyed and tabs.destroyed and sections[1].destroyed and sections[2].destroyed)
+    assert(view.view == nil and view.settingsPanel == nil and view.tabs == nil)
     assert(view.menuInspectionText == nil, "teardown should discard the diagnostic status component")
+    assert(view.passageEditors == nil and view.equipmentToggles == nil,
+        "teardown should discard the retained teleport controls")
     local later = RoutefinderUI.new({})
     later:SetMenuInspectionStatus("Capture armed before opening")
     later:MountSettings(nativeParent)
@@ -326,6 +669,10 @@ end
 
 testNativeSettings()
 testSettings()
+local firstSpecialised, specialisedFamilies = testItemSettingsControls()
+testPassageSettings()
+testPassageInteractions()
+testCharacterLogout(firstSpecialised, specialisedFamilies)
 testDiagnostics()
 testTransportTooltip()
 testCalculationIndicator()

@@ -2010,4 +2010,114 @@ assert(meiyerditchEscapeRoute
     and meiyerditchEscapeRoute[#meiyerditchEscapeRoute].z == 3309,
     "the Canifis and Temple Trekking shortcut route should reach lower Morytania")
 
+local function testItemRoutes()
+    local function options(key, threshold, cost)
+        return {
+            useLodestones = false, useSpellbookTeleports = false,
+            useBoatTransports = false, useSpiritTrees = false, useFairyRings = false,
+            useOrthenDevices = false, useMagicCarpets = false,
+            useItemTeleports = true, availableItemTeleports = { [key] = true },
+            minimumTeleportDistance = threshold or 0,
+            transportTimes = { item_teleports = cost or 1 },
+            neighborMask = function(x, z, level) return Collision.NeighborMask(x, z, level) end,
+        }
+    end
+    local function finish(job)
+        for _ = 1, 64 do
+            local nodes, routeError, done = RoutePlanner.Step(job, 256)
+            assert(not routeError, routeError)
+            if done then return assert(nodes) end
+        end
+        error("item route did not finish")
+    end
+    local dx, dz = { -1, 1, 0, 0, -1, 1, -1, 1 }, { 0, 0, -1, 1, -1, -1, 1, 1 }
+    local function walkingNeighbor(x, z, level)
+        local mask = Collision.NeighborMask(x, z, level)
+        assert(mask ~= 0, string.format("landing %d,%d,%d cannot start walking", x, z, level))
+        local direction = 1
+        while mask & (1 << (direction - 1)) == 0 do direction = direction + 1 end
+        return x + dx[direction], z + dz[direction]
+    end
+    local key = "item:lumbridge_teleport:lumbridge"
+    local job = assert(RoutePlanner.Start(3213, 3376, 0, 3221, 3248, 0, options(key)))
+    assert(job.transport and job.transport.id == "item_teleports")
+    local nodes = finish(job)
+    assert(nodes[2].transition.name == "Lumbridge"
+        and nodes[2].transition.itemTeleportKey == key
+        and nodes[2].transition.instruction == "Break Lumbridge teleport to Lumbridge"
+        and #nodes > 2 and nodes[#nodes].x == 3221,
+        "a real-collision tablet route must preserve its key, instruction and walking suffix")
+    local equal = assert(RoutePlanner.Start(3213, 3376, 0, 3221, 3248, 0, options(key, 128)))
+    assert(not equal.transport, "items must be excluded at the exact minimum-distance boundary")
+    local above = assert(RoutePlanner.Start(3213, 3376, 0, 3221, 3248, 0, options(key, 127)))
+    assert(above.transport and above.transport.id == "item_teleports")
+    local expensive = assert(RoutePlanner.Start(3213, 3376, 0, 3221, 3248, 0, options(key, 0, 1000)))
+    assert(not expensive.transport, "walking must remain preferable when cheaper")
+    local kinshipKey = "item:ring_of_kinship:daemonheim"
+    local kinshipX, kinshipZ = walkingNeighbor(3442, 3694, 0)
+    local special = assert(RoutePlanner.Start(3213, 3376, 0, kinshipX, kinshipZ, 0, options(kinshipKey)))
+    assert(special.transport and special.transport.id == "item_teleports")
+    assert(finish(special)[2].transition.itemTeleportKey == kinshipKey,
+        "a specialised equipment route must work with retained real collision and topology")
+    local provider = require("src/transports/item_teleports")
+    local families = {}
+    for _, family in ipairs(provider.families) do families[family.id] = family end
+    local function hasLanding(familyID, x, z, level)
+        for _, destination in ipairs(families[familyID].destinations) do
+            if destination.x == x and destination.z == z and destination.level == level then return true end
+        end
+        return false
+    end
+    assert(hasLanding("ferocious_ring", 1738, 5312, 1), "Kuradal must retain the normalized source plane")
+    local fremennik
+    for _, destination in ipairs(families.ring_of_slaying.destinations) do
+        if destination.x == 2792 and destination.z == 3615 then fremennik = destination end
+    end
+    assert(fremennik)
+    local accessKey = "item:ring_of_slaying:" .. fremennik.id
+    local boatOptions = options(accessKey)
+    boatOptions.useBoatTransports = true
+    boatOptions.completedQuests = { ["The Fremennik Trials"] = true }
+    local boat = assert(RoutePlanner.Start(3213, 3376, 0, 2580, 3853, 0, boatOptions))
+    assert(boat.transport and boat.transport.id == "boats"
+        and boat.legs[1].transition.itemTeleportKey == accessKey,
+        "preassembled boat access plans must retain the originless item access key")
+    local collector = assert(io.popen("lua5.4 tools/collision_entries.lua", "r"))
+    local seeds = {}
+    for line in collector:lines() do seeds[line] = true end
+    assert(collector:close())
+    local function verifyLanding(family, destination)
+        local x, z, level = destination.x, destination.z, destination.level
+        local label = family.id .. ":" .. destination.id
+        local targetX, targetZ = walkingNeighbor(x, z, level)
+        local key = "item:" .. family.id .. ":" .. destination.id
+        local routeOptions = options(key)
+        routeOptions.maxVisitedTiles = 256
+        local job, routeError = RoutePlanner.Start(0, 0, 0, targetX, targetZ, level, routeOptions)
+        assert(job, label .. ": " .. tostring(routeError))
+        assert(job.transport and job.transport.itemTeleportKey == key, label .. " cannot supply a usable source")
+        local nodes = finish(job)
+        assert(nodes[2].transition.itemTeleportKey == key and #nodes >= 3,
+            label .. " must support a real post-landing walking suffix")
+    end
+    for _, family in ipairs(provider.families) do
+        for _, destination in ipairs(family.destinations) do
+            local x, z, level = destination.x, destination.z, destination.level
+            assert(seeds[string.format("S %d %d %d", x, z, level)],
+                "offline collection must include every destination without live availability")
+            assert(Collision.HasMapSquare(x, z), family.id .. ":" .. destination.id .. " lacks collision")
+            local usable = false
+            for dx = -2, 2 do
+                for dz = -2, 2 do
+                    if MapLinks.FeatureAt(x + dx, z + dz, level)
+                        and Collision.NeighborMask(x + dx, z + dz, level) ~= 0 then usable = true end
+                end
+            end
+            assert(usable, family.id .. ":" .. destination.id .. " lacks normal endpoint topology")
+            verifyLanding(family, destination)
+        end
+    end
+end
+testItemRoutes()
+
 print("route planner tests passed")

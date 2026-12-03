@@ -41,6 +41,8 @@ PersistentDB = {
         persistentValues[key] = value
         return true
     end,
+    GetStructuredData = function(_, key) return persistentValues[key] end,
+    SetStructuredData = function(_, key, value) persistentValues[key] = value; return true end,
 }
 package.loaded["src/ui"] = {
     new = function(value)
@@ -50,6 +52,7 @@ package.loaded["src/ui"] = {
                 mountedSettingsParents[#mountedSettingsParents + 1] = parent
             end,
             AdvanceLogicTick = function() end,
+            RefreshItemTeleportSettings = function() end,
             ShowFailure = function(_, message)
                 failureMessages[#failureMessages + 1] = message
             end,
@@ -179,6 +182,9 @@ Event = {
     MiniMenuReady = eventType(),
     KeyDown = eventType(),
     SettingsLayerReady = eventType(),
+    InventoryAdded = eventType(),
+    InventoryUpdated = eventType(),
+    InventoryRemoved = eventType(),
 }
 GameKey = { F8 = 8 }
 ModifierKey = { CONTROL = 2, SHIFT = 1 }
@@ -1038,6 +1044,367 @@ assert(mapDestination == nil and mapRoute == nil and destinationArrow == nil,
 selectDestination(coordinate(109, 100, 0))
 finishNativeSearch()
 
+-- Item routes use the production provider with isolated backpack/worn containers.
+do
+    clearNativeRouteViaMapButton()
+    shortestPath.ClearPath()
+    callbacks.onLodestonesChanged(false)
+    callbacks.onSpellbookTeleportsChanged(false)
+    callbacks.onBoatTransportsChanged(false)
+    callbacks.onSpiritTreesChanged(false)
+    callbacks.onFairyRingsChanged(false)
+    callbacks.onOrthenDevicesChanged(false)
+    callbacks.onMagicCarpetsChanged(false)
+    callbacks.onItemTeleportsChanged(true)
+    local oldInventory, oldInvConfigs, oldMembers = Inventory, config.Inv, World.IsMembers
+    config.Inv = { INV = { id = 101, configName = "inv" }, [202] = { id = 202, configName = "worn" } }
+    local backpack, worn = {}, {}
+    local scans = 0
+    Inventory = { Find = function(container)
+        scans = scans + 1
+        local containerID = type(container) == "table" and container.id or container
+        local slots = containerID == 101 and backpack or worn
+        return { isValid = true, slotCount = #slots, GetSlot = function(_, index) return slots[index] end }
+    end }
+    World.IsMembers = function() return true end
+    local function slot(itemID, count) return { obj = { id = itemID }, count = count or 1 } end
+    local function changed(containerID)
+        eventCallbacks.routefinder_item_inventory_updated({ inv = { id = containerID or 101 } })
+    end
+    local function tick(count)
+        for _ = 1, count or 16 do eventCallbacks.routefinder_advance_route() end
+    end
+    local function resetPosition()
+        player, routeEnd = coordinate(3213, 3376, 0), nil
+    end
+    local function itemTransition()
+        for index, transition in pairs(mapTransitions or {}) do
+            if transition.itemTeleportKey then return transition, index end
+        end
+    end
+    resetPosition()
+    backpack = { slot(8008) }
+    changed()
+    selectDestination(coordinate(3221, 3248, 0))
+    tick()
+    assert(lodestoneInstruction == "Break Lumbridge teleport to Lumbridge")
+    local transition, landingIndex = itemTransition()
+    assert(transition and transition.name == "Lumbridge" and mapRoute[landingIndex + 1],
+        "a tablet route must retain access identity and a real walking suffix")
+    local before = collisionQueries
+    changed(999)
+    local scansBeforeBank = scans
+    tick(1)
+    assert(scans == scansBeforeBank and collisionQueries == before, "bank updates must not dirty item state")
+
+    -- Server routeEnd cannot consume a tablet; only physical arrival can.
+    routeEnd = coordinate(3219, 3248, 0)
+    eventCallbacks.routefinder_update_route()
+    assert(lodestoneInstruction == "Break Lumbridge teleport to Lumbridge")
+    backpack = {}
+    changed()
+    tick()
+    assert(not itemTransition() and lodestoneInstruction == nil and collisionQueries > before,
+        "removing an unconsumed tablet at its origin must replace the stale route")
+    routeEnd = nil
+    backpack = { slot(8008) }
+    changed()
+    tick()
+    assert(itemTransition(), "new item access must rerun an active native route")
+    selectDestination(coordinate(3230, 3248, 0))
+    tick()
+    before = collisionQueries
+    backpack = {}
+    player = coordinate(3219, 3248, 0)
+    changed()
+    tick(1)
+    eventCallbacks.routefinder_update_route()
+    assert(collisionQueries == before and itemTransition() and lodestoneInstruction == nil,
+        "physical landing after spending the last tablet must preserve walking")
+    clearNativeRouteViaMapButton()
+
+    -- Charge changes, duplicates and transfers preserve effective keys.
+    resetPosition()
+    backpack = { slot(1712), slot(1712) }
+    changed()
+    selectDestination(coordinate(3087, 3505, 0))
+    tick()
+    before = collisionQueries
+    backpack, worn = {}, { slot(1710) }
+    changed(); changed(202); tick(1)
+    assert(collisionQueries == before, "positive charge changes and backpack/worn transfers must not churn routes")
+    clearNativeRouteViaMapButton()
+    backpack, worn = { slot(44542), slot(2566) }, {}
+    assert(callbacks.onPassageReadyChanged == nil, "Passage charges are assumed without a readiness callback")
+    changed()
+    selectDestination(coordinate(2442, 3098, 0))
+    tick()
+    assert(lodestoneInstruction == "Use Ring of duelling to Castle Wars")
+    backpack = { slot(44542) }
+    callbacks.onPassageSlotChanged(1, 2, "ring_of_duelling")
+    changed(); tick()
+    assert(lodestoneInstruction == "Use Passage of the Abyss (red), slot 2: Ring of duelling to Castle Wars")
+    assert(callbacks.onPassageSlotChanged(1, 3, "ring_of_duelling") == false)
+    assert(callbacks.getItemTeleportSettings().passages[1].slots[2] == "ring_of_duelling"
+        and callbacks.getItemTeleportSettings().passages[1].slots[3] == "")
+    assert(callbacks.onPassageColourChanged(2, "red") == false,
+        "two indistinguishable colours must not silently borrow another Passage's layout")
+    assert(callbacks.getItemTeleportSettings().passages[2].colour == "purple")
+    callbacks.onItemTeleportsChanged(false); tick()
+    assert(callbacks.getItemTeleportSettings().passages[1].slots[2] == "ring_of_duelling")
+    callbacks.onItemTeleportsChanged(true); tick()
+    assert(itemTransition())
+    characterName = "Character B"
+    tick(1)
+    assert(callbacks.getItemTeleportSettings().passages[1].slots[2] == ""
+        and callbacks.getItemTeleportSettings().passages[2].slots[6] == "")
+    callbacks.onPassageColourChanged(2, "green")
+    callbacks.onPassageSlotChanged(2, 6, "amulet_of_glory")
+    characterName = "Character A"
+    tick(1)
+    assert(callbacks.getItemTeleportSettings().passages[1].slots[2] == "ring_of_duelling"
+        and callbacks.getItemTeleportSettings().passages[2].colour == "purple"
+        and callbacks.getItemTeleportSettings().passages[2].slots[6] == "")
+    characterName = ""
+    tick(1)
+    assert(not callbacks.hasItemTeleportCharacter())
+    assert(callbacks.onPassageColourChanged(1, "green") == false)
+    callbacks.onPassageSlotChanged(1, 2, "")
+    characterName = "Character A"
+    tick(1)
+    assert(callbacks.getItemTeleportSettings().passages[1].colour == "red"
+        and callbacks.getItemTeleportSettings().passages[1].slots[2] == "ring_of_duelling",
+        "logout edits must not save to the previous character")
+    persistentValues["itemTeleportSettings:Legacy"] = {
+        passages = {
+            purple = { ready = false, slots = { "", "ring_of_duelling", "", "", "", "" } },
+            yellow = { ready = false, slots = { "", "", "", "", "", "amulet_of_glory" } },
+        },
+    }
+    characterName = "Legacy"; tick(1)
+    local migrated = callbacks.getItemTeleportSettings()
+    assert(#migrated.passages == 2 and migrated.passages[1].colour == "purple"
+        and migrated.passages[1].slots[2] == "ring_of_duelling"
+        and migrated.passages[2].colour == "yellow"
+        and migrated.passages[2].slots[6] == "amulet_of_glory",
+        "existing per-character colour profiles must migrate into the two item editors")
+    callbacks.onPassageSlotChanged(1, 3, "combat_bracelet")
+    assert(persistentValues["itemTeleportSettings:Legacy"].passages[1].ready == nil,
+        "saving migrated profiles must discard obsolete charge-readiness state")
+    characterName = "Character A"; tick(1)
+    clearNativeRouteViaMapButton()
+
+    local starts, ready, clears = {}, {}, {}
+    local function started(event) starts[#starts + 1] = event end
+    local function completed(event) ready[#ready + 1] = event end
+    local function cleared(event) clears[#clears + 1] = event end
+    shortestPath.Events.RouteStarted.Subscribe(started)
+    shortestPath.Events.RouteReady.Subscribe(completed)
+    shortestPath.Events.RouteCleared.Subscribe(cleared)
+    local collisionAPI = package.loaded["src/collision"]
+    local originalMask = collisionAPI.NeighborMask
+    local dx, dz = { -1, 1, 0, 0, -1, 1, -1, 1 }, { 0, 0, -1, 1, -1, -1, 1, 1 }
+    collisionAPI.NeighborMask = function(x, z, level)
+        originalMask(x, z, level)
+        if x < 3210 or x > 3232 or z < 3245 or z > 3380 then return 0 end
+        local mask = 0
+        for index = 1, 8 do
+            local toX, toZ = x + dx[index], z + dz[index]
+            if toX >= 3210 and toX <= 3232 and toZ >= 3245 and toZ <= 3380 then
+                mask = mask | (1 << (index - 1))
+            end
+        end
+        return mask
+    end
+    resetPosition()
+    backpack = { slot(8008) }; changed(); tick(1)
+    assert(shortestPath.StartFromPlayer(coordinate(3228, 3248, 0), { drawPath = false, colour = 0x123456FF }))
+    tick()
+    assert(#starts == 1 and #ready == 1)
+    local routeID = ready[1].routeID
+    backpack = {}; changed(); tick()
+    assert(#starts == 1 and #clears == 0 and #ready == 2 and ready[2].routeID == routeID
+        and ready[2].start.x == 3213 and ready[2].destination.x == 3228,
+        "internal API refresh must preserve identity and original payload without lifecycle replacement events")
+    drawn = {}; eventCallbacks.routefinder_draw_breadcrumbs()
+    assert(#drawn == 0, "internal API refresh must preserve drawPath=false")
+    shortestPath.ClearPath()
+    resetPosition()
+    backpack = { slot(8008) }; changed(); tick(1)
+    assert(shortestPath.Start(coordinate(3213, 3376, 0), coordinate(3228, 3248, 0),
+        { colour = 0x123456FF, opacity = 0.4 }))
+    tick()
+    player = coordinate(3214, 3376, 0)
+    backpack = {}; changed(); tick()
+    drawn, drawnOptions = {}, {}; eventCallbacks.routefinder_draw_breadcrumbs()
+    assert(drawn[1] and drawnOptions[1].colour == 0x123456FF
+        and drawnOptions[1].opacity == 0.4, "explicit-start refresh must preserve visual options")
+    shortestPath.ClearPath()
+
+    -- Deferred warmup searches must not publish the captured old snapshot.
+    local planner = require("src/route_planner")
+    local warmStep = planner.WarmStep
+    planner.WarmStep = function() return false end
+    resetPosition(); backpack = { slot(8008) }; changed()
+    assert(shortestPath.StartFromPlayer(coordinate(3228, 3248, 0)))
+    selectDestination(coordinate(3228, 3248, 0))
+    backpack = {}; changed(); tick(1)
+    planner.WarmStep = warmStep
+    tick()
+    assert(not itemTransition() and lodestoneInstruction == nil,
+        "warmup refresh must rebuild both native and API jobs from the current snapshot")
+    collisionAPI.NeighborMask = originalMask
+    -- Small synthetic corridors isolate ownership, pending jobs and item access
+    -- before a boat without asking the world graph to search large regions.
+    do
+        local originalStart, originalStep = planner.Start, planner.Step
+        local requests, hold = {}, false
+        local landingX, landingLevel = 120, 0
+        local key = "item:ring_of_kinship:daemonheim"
+        local function transition()
+            return {
+                itemTeleportKey = key, transportID = "item_teleports", kind = "Item teleport",
+                name = "Daemonheim", instruction = "Use Ring of kinship to Daemonheim",
+                originX = 100, originZ = 100, originLevel = 0,
+                destinationX = landingX, destinationZ = 100, destinationLevel = landingLevel,
+            }
+        end
+        planner.Start = function(x, z, level, targetX, targetZ, targetLevel, options)
+            local access = options.useItemTeleports and options.availableItemTeleports[key]
+            local item = access and transition() or nil
+            requests[#requests + 1] = { x = x, item = item }
+            return {
+                legs = item and { { transition = item }, { transition = { transportID = "boats" } } } or {},
+                transport = { id = "boats" },
+                nodes = item and {
+                    { x = x, z = z, level = level },
+                    { x = landingX, z = 100, level = landingLevel, transition = item },
+                    { x = landingX + 1, z = 100, level = landingLevel },
+                    { x = targetX, z = targetZ, level = targetLevel },
+                } or {
+                    { x = x, z = z, level = level },
+                    { x = targetX, z = targetZ, level = targetLevel },
+                },
+            }
+        end
+        planner.Step = function(job)
+            if hold then return nil, nil, false end
+            return job.nodes, nil, true
+        end
+        shortestPath.ClearPath(); clearNativeRouteViaMapButton()
+        player, routeEnd = coordinate(100, 100, 0), nil
+        backpack, worn = {}, { slot(15707) }; changed(202); tick(1)
+        selectDestination(coordinate(150, 100, 0)); tick(1)
+        assert(itemTransition())
+        backpack = { slot(8008) }; changed(); tick(1)
+        local beforeUnusedLoss = #requests
+        backpack = {}; changed(); tick(1)
+        assert(#requests == beforeUnusedLoss, "losing an unused item alternative must not replan")
+        callbacks.onSpecialisedEquipmentChanged("ring_of_kinship", false); tick(1)
+        assert(not itemTransition() and lodestoneInstruction == nil)
+        callbacks.onSpecialisedEquipmentChanged("ring_of_kinship", true); tick(1)
+        assert(itemTransition(), "reenabling a possessed family must rerun active routes")
+        local count = #requests
+        worn = {}; changed(202); tick(1)
+        assert(#requests == count + 1 and not itemTransition(),
+            "losing an item access leg must reroute even when the final transport is a boat")
+        clearNativeRouteViaMapButton()
+        worn = { slot(15707) }; changed(202); tick(1)
+        hold = true
+        selectDestination(coordinate(150, 100, 0))
+        assert(shortestPath.StartFromPlayer(coordinate(150, 100, 0)))
+        tick(1); count = #requests
+        worn = {}; changed(202); tick(1)
+        assert(#requests == count + 2 and requests[#requests].item == nil,
+            "both pending searches must discard a lost item access leg")
+        hold = false; tick(1)
+        assert(not itemTransition() and lodestoneInstruction == nil)
+        shortestPath.ClearPath(); clearNativeRouteViaMapButton()
+
+        worn = { slot(15707) }; changed(202); tick(1)
+        assert(shortestPath.StartFromPlayer(coordinate(150, 100, 0))); tick(1)
+        local lastID = ready[#ready].routeID
+        local startedCount, clearedCount = #starts, #clears
+        player = coordinate(110, 100, 0)
+        worn = {}; changed(202); tick(1)
+        assert(requests[#requests].x == 110 and ready[#ready].routeID == lastID
+            and ready[#ready].start.x == 100 and #starts == startedCount and #clears == clearedCount,
+            "player-following refresh must use physical position but retain the original public request")
+        shortestPath.ClearPath()
+        worn = { slot(15707) }; changed(202); tick(1)
+        assert(shortestPath.Start(coordinate(100, 100, 0), coordinate(150, 100, 0))); tick(1)
+        player = coordinate(111, 100, 0)
+        worn = {}; changed(202); tick(1)
+        assert(requests[#requests].x == 100, "explicit-start refresh must not follow the player")
+        shortestPath.ClearPath()
+        player = coordinate(100, 100, 0)
+        worn = { slot(15707) }; changed(202); tick(1)
+        assert(shortestPath.StartFromPlayer(coordinate(150, 100, 0))); tick(1)
+        count = #requests
+        player = coordinate(120, 100, 0)
+        worn = {}; changed(202); tick(1)
+        eventCallbacks.routefinder_update_route()
+        assert(#requests == count and lodestoneInstruction == nil,
+            "an API walking suffix must survive loss of physically consumed access")
+        drawn = {}; eventCallbacks.routefinder_draw_breadcrumbs()
+        assert(#drawn > 0, "consuming the API teleport must retain its remaining walking route")
+        shortestPath.ClearPath()
+
+        player = coordinate(100, 100, 0)
+        worn = { slot(15707) }; changed(202); tick(1)
+        selectDestination(coordinate(150, 100, 0))
+        assert(shortestPath.StartFromPlayer(coordinate(150, 100, 0))); tick(1)
+        count = #requests
+        regionMode, regionSourceUnavailable = true, true
+        player = coordinate(7000, 7000, 0)
+        worn = {}; changed(202); tick(1)
+        assert(#requests == count and lodestoneInstruction == nil and itemTransition(),
+            "unmapped physical position must postpone loss-based replanning and suppress stale instructions")
+        drawn = {}; eventCallbacks.routefinder_draw_breadcrumbs()
+        assert(#drawn == 0, "a held player-following refresh must not draw the old API route")
+        regionMode, regionSourceUnavailable = false, false
+        player = coordinate(120, 100, 0)
+        tick(1)
+        assert(itemTransition() and requests[#requests].x == 120,
+            "mapping recovery at the landing must preserve native walking and resume API refresh from the player")
+        shortestPath.ClearPath(); clearNativeRouteViaMapButton()
+        landingX, landingLevel = 100, 1
+        player = coordinate(100, 100, 0)
+        worn = { slot(15707) }; changed(202); tick(1)
+        selectDestination(coordinate(150, 100, 1))
+        assert(shortestPath.StartFromPlayer(coordinate(150, 100, 1))); tick(1)
+        count = #requests
+        player = coordinate(100, 100, 1)
+        worn = {}; changed(202); tick(1)
+        eventCallbacks.routefinder_update_route()
+        assert(#requests == count and itemTransition() and lodestoneInstruction == nil,
+            "same x/z on a different plane must consume the physical landing, not match the pre-teleport origin")
+        shortestPath.ClearPath(); clearNativeRouteViaMapButton()
+        landingX, landingLevel = 102, 0
+        player = coordinate(100, 100, 0)
+        worn = { slot(15707) }; changed(202); tick(1)
+        selectDestination(coordinate(150, 100, 0)); tick(1)
+        count = #requests
+        player = coordinate(102, 100, 0)
+        worn = {}; changed(202); tick(1)
+        assert(#requests == count + 1 and not itemTransition(),
+            "arrival tolerance must not consume a landing also within tolerance of its pre-teleport origin")
+        clearNativeRouteViaMapButton()
+        hold = true
+        assert(shortestPath.StartFromPlayer(coordinate(150, 100, 0)))
+        local readyBeforeClear = #ready
+        shortestPath.ClearPath()
+        hold = false; tick(1)
+        assert(#ready == readyBeforeClear, "cleared pending jobs must not publish completion")
+        planner.Start, planner.Step = originalStart, originalStep
+    end
+    Inventory, config.Inv, World.IsMembers = oldInventory, oldInvConfigs, oldMembers
+    shortestPath.ClearPath()
+    shortestPath.Events.RouteStarted.Unsubscribe(started)
+    shortestPath.Events.RouteReady.Unsubscribe(completed)
+    shortestPath.Events.RouteCleared.Unsubscribe(cleared)
+end
+
 PluginShutdown()
 assert(destinationArrow == nil, "shutdown must remove the destination hint arrow")
 assert(mapDestination == nil and mapRoute == nil, "shutdown must remove the map marker and route")
@@ -1045,6 +1412,10 @@ assert(nativeMapDestroyed and nativeMapSelect == nil,
     "shutdown must destroy and release the native destination selector")
 assert(eventCallbacks.routefinder_mount_settings == nil,
     "shutdown must unsubscribe native settings mounting")
+assert(eventCallbacks.routefinder_item_inventory_added == nil
+    and eventCallbacks.routefinder_item_inventory_updated == nil
+    and eventCallbacks.routefinder_item_inventory_removed == nil,
+    "shutdown must remove all item inventory subscriptions")
 assert(eventCallbacks.shortestpath_world_map_clear_route == nil,
     "shutdown must unsubscribe the world-map button menu")
 assert(eventCallbacks.shortestpath_inspect_world_map_menu == nil

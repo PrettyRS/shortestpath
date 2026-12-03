@@ -1,3 +1,6 @@
+local ItemTeleportCatalogue = require("data/curated/item_teleports")
+local ItemTeleportSettings = require("src/item_teleport_settings")
+
 local RoutefinderUI = {}
 RoutefinderUI.__index = RoutefinderUI
 
@@ -24,13 +27,42 @@ local function teleportDistanceLabel(value)
     return string.format("Minimum teleport distance: %d tiles", value)
 end
 
+local function characterItemSettings(self)
+    if not self.callbacks.hasItemTeleportCharacter or not self.callbacks.hasItemTeleportCharacter() then return nil end
+    local getter = self.callbacks.getItemTeleportSettings
+    if not getter then return nil end
+    local settings = getter()
+    if type(settings) ~= "table" then return nil end
+    return settings
+end
+
+local function jewelleryID(familyID)
+    for index, choice in ipairs(ItemTeleportSettings.jewellery) do
+        if choice == familyID then return index end
+    end
+    return 0
+end
+
+local function passageProfile(settings, index)
+    return settings and settings.passages and settings.passages[index] or nil
+end
+
 function RoutefinderUI:AdvanceLogicTick(logicEvent)
     local reportedTick = logicEvent and tonumber(logicEvent.logicTick)
     self.logicTick = reportedTick or (self.logicTick + 1)
     if self.view and self.settingsPanel.visibleGlobal then
         local width, height = self.settingsPanel.width, self.settingsPanel.height
         if self.view.width ~= width or self.view.height ~= height then
-            self.view:SetSize(width, height)
+            local activeTab = self.tabs:GetActiveIndex()
+            local expanded = {}
+            for index, editor in ipairs(self.passageEditors) do
+                expanded[index] = editor.expanded
+            end
+            self:MountSettings(self.settingsPanel)
+            self.tabs:SetActive(activeTab, false)
+            for index, editor in ipairs(self.passageEditors) do
+                editor.section:SetExpanded(expanded[index])
+            end
         end
     end
     if self.calculationStartedTick
@@ -164,8 +196,19 @@ function RoutefinderUI:MountSettings(settingsPanel)
     self.view = prettyui.SimpleView.new(settingsPanel, {
         categoryID = "auto",
         width = settingsPanel.width,
+        scrollable = false,
         height = settingsPanel.height,
     })
+    self.tabs = self.view:AddTabs({
+        { text = "Teleports" },
+        { text = "Passages" },
+        { text = "Transports" },
+        { text = "Diagnostics" },
+    }, { height = math.max(80, settingsPanel.height - 20) })
+    local teleports = self.tabs:GetPage(1)
+    local passages = self.tabs:GetPage(2)
+    local transports = self.tabs:GetPage(3)
+    local diagnostics = self.tabs:GetPage(4)
 
     local function selected(getterName, default)
         local getter = self.callbacks[getterName]
@@ -173,8 +216,8 @@ function RoutefinderUI:MountSettings(settingsPanel)
         return getter() == true
     end
 
-    local function addTransportToggle(field, text, value, getterName, callbackName, default, tooltip)
-        self[field] = self.view:AddCheckboxButton({
+    local function addTransportToggle(page, field, text, value, getterName, callbackName, default, tooltip)
+        self[field] = page:AddCheckboxButton({
             { text = text, value = value, selected = selected(getterName, default) },
         }, {
             tooltip = tooltip,
@@ -185,7 +228,7 @@ function RoutefinderUI:MountSettings(settingsPanel)
         })
     end
 
-    self.view:AddTitle("Teleports")
+    teleports:AddTitle("Teleports")
 
     local minimumTeleportDistance = 0
     if self.callbacks.getMinimumTeleportDistance then
@@ -194,8 +237,8 @@ function RoutefinderUI:MountSettings(settingsPanel)
             math.tointeger(tonumber(self.callbacks.getMinimumTeleportDistance()) or 0) or 0
         ))
     end
-    self.teleportDistanceText = self.view:AddText(teleportDistanceLabel(minimumTeleportDistance))
-    self.teleportDistanceSlider = self.view:AddSlider({
+    self.teleportDistanceText = teleports:AddText(teleportDistanceLabel(minimumTeleportDistance))
+    self.teleportDistanceSlider = teleports:AddSlider({
         min = 0,
         max = MAXIMUM_TELEPORT_DISTANCE,
         step = TELEPORT_DISTANCE_STEP,
@@ -212,38 +255,200 @@ function RoutefinderUI:MountSettings(settingsPanel)
         end,
     })
 
-    addTransportToggle("lodestoneToggle", "Use lodestones", "lodestones",
+    addTransportToggle(teleports, "lodestoneToggle", "Use lodestones", "lodestones",
         "getUseLodestones", "onLodestonesChanged", true,
         "Uses only lodestones detected as unlocked for this character.")
-    addTransportToggle("spellbookToggle", "Use spellbook teleports", "spellbooks",
+    addTransportToggle(teleports, "spellbookToggle", "Use spellbook teleports", "spellbooks",
         "getUseSpellbookTeleports", "onSpellbookTeleportsChanged", true,
         "Uses teleport spells that the ability book reports as currently castable.")
 
-    self.view:AddTitle("Transports")
-    addTransportToggle("boatsToggle", "Use boats", "boats",
+    addTransportToggle(teleports, "itemTeleportsToggle", "Use teleport items", "items",
+        "getUseItemTeleports", "onItemTeleportsChanged", true,
+        "Uses teleport items in your backpack or worn equipment.")
+
+    teleports:AddText("Specialised equipment")
+    self.equipmentToggles = {}
+    local itemSettings = characterItemSettings(self)
+    for _, family in ipairs(ItemTeleportCatalogue.families) do
+        if family.specialised then
+            self.equipmentToggles[family.id] = teleports:AddCheckboxButton({
+                { text = "Use " .. family.label, value = family.id,
+                    selected = itemSettings and itemSettings.equipment[family.id] == true or false },
+            }, {
+                disabled = itemSettings == nil,
+                onChange = function(_, values)
+                    if not characterItemSettings(self) then
+                        self:RefreshItemTeleportSettings()
+                        return
+                    end
+                    local callback = self.callbacks.onSpecialisedEquipmentChanged
+                    if callback then callback(family.id, #values > 0) end
+                    self:RefreshItemTeleportSettings()
+                end,
+            })
+        end
+    end
+
+    passages:AddTitle("Passage of the Abyss")
+    passages:AddText("Contents are configured manually; charges are assumed available.")
+    passages:AddText("Choose a different colour for each Passage of the Abyss.")
+    local colours = {}
+    for index, colour in ipairs(ItemTeleportSettings.colours) do
+        colours[index] = { label = colour, id = index, order = index }
+    end
+    local jewellery = { { label = "Empty", id = 0, order = 0 } }
+    local labels = {}
+    for _, family in ipairs(ItemTeleportCatalogue.families) do
+        labels[family.id] = family.label
+    end
+    for index, familyID in ipairs(ItemTeleportSettings.jewellery) do
+        jewellery[index + 1] = { label = labels[familyID], id = index, order = index }
+    end
+    self.passageEditors = {}
+    for passageIndex = 1, 2 do
+        local editor = { index = passageIndex, slotSelects = {}, expanded = false }
+        editor.section = passages:AddCollapseButton("Passage of the Abyss " .. passageIndex, {
+            expanded = false,
+            onToggle = function(_, expanded) editor.expanded = expanded end,
+        })
+        editor.section:AddText("Colour")
+        editor.colourSelect = editor.section:AddComboBox({
+            entries = colours,
+            selectedID = passageIndex,
+            onChange = function(combo, selectedID)
+                self:_SelectPassageColour(editor, combo, selectedID)
+            end,
+        })
+        for slotIndex = 1, 6 do
+            editor.section:AddText("Slot " .. slotIndex)
+            editor.slotSelects[slotIndex] = editor.section:AddComboBox({
+                entries = jewellery,
+                selectedID = 0,
+                onChange = function(combo, selectedID)
+                    self:_SelectPassageSlot(editor, combo, slotIndex, selectedID)
+                end,
+            })
+        end
+        editor.statusText = editor.section:AddText("")
+        self.passageEditors[passageIndex] = editor
+    end
+    self:RefreshItemTeleportSettings()
+
+    transports:AddTitle("Transports")
+    addTransportToggle(transports, "boatsToggle", "Use boats", "boats",
         "getUseBoatTransports", "onBoatTransportsChanged", true,
         "Uses ferries, passenger boats, and other non-charter sea routes.")
-    addTransportToggle("charterShipsToggle", "Use charter ships", "charters",
+    addTransportToggle(transports, "charterShipsToggle", "Use charter ships", "charters",
         "getUseCharterShips", "onCharterShipsChanged", false,
         "Uses paid charter-ship routes when their quest requirements are met.")
-    addTransportToggle("spiritTreesToggle", "Use spirit trees", "spirit_trees",
+    addTransportToggle(transports, "spiritTreesToggle", "Use spirit trees", "spirit_trees",
         "getUseSpiritTrees", "onSpiritTreesChanged", true,
         "Uses permanent and detected player-grown spirit trees.")
-    addTransportToggle("fairyRingsToggle", "Use fairy rings", "fairy_rings",
+    addTransportToggle(transports, "fairyRingsToggle", "Use fairy rings", "fairy_rings",
         "getUseFairyRings", "onFairyRingsChanged", true,
         "Uses fairy rings when current quest and access requirements are known.")
-    addTransportToggle("orthenDevicesToggle", "Use Orthen devices", "orthen_devices",
+    addTransportToggle(transports, "orthenDevicesToggle", "Use Orthen devices", "orthen_devices",
         "getUseOrthenDevices", "onOrthenDevicesChanged", true,
         "Uses Orthen teleportation devices detected as unlocked for this character.")
-    addTransportToggle("magicCarpetsToggle", "Use magic carpets", "magic_carpets",
+    addTransportToggle(transports, "magicCarpetsToggle", "Use magic carpets", "magic_carpets",
         "getUseMagicCarpets", "onMagicCarpetsChanged", true,
         "Uses unlocked magic-carpet stations; paid journeys require coins.")
 
-    self.view:AddTitle("Diagnostics")
-    self.view:AddSimpleButton("Inspect world map", function()
+    diagnostics:AddTitle("Diagnostics")
+    diagnostics:AddSimpleButton("Inspect world map", function()
         self.callbacks.onInspectWorldMapMenu()
     end)
-    self.menuInspectionText = self.view:AddText(self.menuInspectionStatus)
+    self.menuInspectionText = diagnostics:AddText(self.menuInspectionStatus)
+end
+
+function RoutefinderUI:RefreshItemTeleportSettings()
+    if not self.passageEditors then return end
+    local settings = characterItemSettings(self)
+    local enabled = settings ~= nil
+    for familyID, control in pairs(self.equipmentToggles) do
+        control:SetSelected(familyID, enabled and settings.equipment[familyID] == true, false)
+        control:SetDisabled(not enabled)
+    end
+
+    for _, editor in ipairs(self.passageEditors) do
+        local profile = passageProfile(settings, editor.index)
+        editor.section:SetDisabled(not enabled)
+        editor.colourSelect:SetDisabled(not enabled)
+        local colourIndex = editor.index
+        for index, colour in ipairs(ItemTeleportSettings.colours) do
+            if profile and colour == profile.colour then colourIndex = index end
+        end
+        editor.colourSelect:Select(colourIndex, false)
+        for slotIndex, combo in ipairs(editor.slotSelects) do
+            local familyID = profile and profile.slots[slotIndex] or ""
+            combo:Select(jewelleryID(familyID), false)
+            combo:SetDisabled(not enabled)
+        end
+        editor.statusText.content = enabled and "" or "Log in to configure teleport items."
+    end
+end
+
+function RoutefinderUI:_SelectPassageColour(editor, combo, selectedID)
+    local settings = characterItemSettings(self)
+    local profile = passageProfile(settings, editor.index)
+    if not profile then
+        self:RefreshItemTeleportSettings()
+        return
+    end
+    local previousID = 1
+    for index, colour in ipairs(ItemTeleportSettings.colours) do
+        if colour == profile.colour then previousID = index end
+    end
+    local colour = ItemTeleportSettings.colours[selectedID]
+    if not colour then
+        combo:Select(previousID, false)
+        return
+    end
+    for index, other in ipairs(settings.passages) do
+        if index ~= editor.index and other.colour == colour then
+            combo:Select(previousID, false)
+            editor.statusText.content = "Each Passage must have a different colour."
+            return
+        end
+    end
+    local callback = self.callbacks.onPassageColourChanged
+    if callback and callback(editor.index, colour) == false then
+        combo:Select(previousID, false)
+        editor.statusText.content = "Each Passage must have a different colour."
+        return
+    end
+    editor.statusText.content = ""
+    self:RefreshItemTeleportSettings()
+end
+
+function RoutefinderUI:_SelectPassageSlot(editor, combo, slotIndex, selectedID)
+    local settings = characterItemSettings(self)
+    local profile = passageProfile(settings, editor.index)
+    if not profile then
+        self:RefreshItemTeleportSettings()
+        return
+    end
+    local familyID = selectedID == 0 and "" or ItemTeleportSettings.jewellery[selectedID]
+    local previousID = jewelleryID(profile.slots[slotIndex])
+    if familyID == nil then
+        combo:Select(previousID, false)
+        return
+    end
+    for index, existing in ipairs(profile.slots) do
+        if index ~= slotIndex and familyID ~= "" and existing == familyID then
+            combo:Select(previousID, false)
+            editor.statusText.content = "Each jewellery type can appear only once per Passage."
+            return
+        end
+    end
+    local callback = self.callbacks.onPassageSlotChanged
+    if callback and callback(editor.index, slotIndex, familyID) == false then
+        combo:Select(previousID, false)
+        editor.statusText.content = "Each jewellery type can appear only once per Passage."
+        return
+    end
+    editor.statusText.content = ""
+    self:RefreshItemTeleportSettings()
 end
 
 function RoutefinderUI:SetMenuInspectionStatus(text)
@@ -307,6 +512,10 @@ function RoutefinderUI:_DestroySettings()
     self.settingsPanel = nil
     self.lodestoneToggle = nil
     self.spellbookToggle = nil
+    self.itemTeleportsToggle = nil
+    self.equipmentToggles = nil
+    self.passageEditors = nil
+    self.tabs = nil
     self.boatsToggle = nil
     self.charterShipsToggle = nil
     self.spiritTreesToggle = nil
