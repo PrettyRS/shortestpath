@@ -1,8 +1,6 @@
 local RoutefinderUI = {}
 RoutefinderUI.__index = RoutefinderUI
 
-local Coordinates = require("src/coordinates")
-
 local PLAYER_MESSAGE_EVENT = "routefinder_ephemeral_player_message"
 local PLAYER_MESSAGE_TICKS = 2 * 50
 local PLAYER_MESSAGE_FADE_TICKS = 0.5 * 50
@@ -16,8 +14,6 @@ local TELEPORT_DISTANCE_STEP = 10
 function RoutefinderUI.new(callbacks)
     return setmetatable({
         callbacks = callbacks,
-        status = "No route active.",
-        selection = "No destination selected.",
         menuInspectionStatus = "",
         logicTick = 0,
     }, RoutefinderUI)
@@ -31,8 +27,8 @@ end
 function RoutefinderUI:AdvanceLogicTick(logicEvent)
     local reportedTick = logicEvent and tonumber(logicEvent.logicTick)
     self.logicTick = reportedTick or (self.logicTick + 1)
-    if self.view and self.contentPanel.visibleGlobal then
-        local width, height = self.contentPanel.width, self.contentPanel.height
+    if self.view and self.settingsPanel.visibleGlobal then
+        local width, height = self.settingsPanel.width, self.settingsPanel.height
         if self.view.width ~= width or self.view.height ~= height then
             self.view:SetSize(width, height)
         end
@@ -160,31 +156,16 @@ function RoutefinderUI:ShowDestinationReached()
     return self:ShowPlayerMessage("Destination reached", SUCCESS_COLOUR)
 end
 
-function RoutefinderUI:Mount(contentPanel)
-    -- Native content layers are cleared before every ready event, even when
+function RoutefinderUI:MountSettings(settingsPanel)
+    -- Native settings layers are cleared before every ready event, even when
     -- the host passes the same parent handle again.
-    self:_DestroyContent()
-    self.contentPanel = contentPanel
-    self.view = prettyui.SimpleView.new(contentPanel, {
+    self:_DestroySettings()
+    self.settingsPanel = settingsPanel
+    self.view = prettyui.SimpleView.new(settingsPanel, {
         categoryID = "auto",
-        width = contentPanel.width,
-        height = contentPanel.height,
+        width = settingsPanel.width,
+        height = settingsPanel.height,
     })
-
-    self.tabs = self.view:AddTabs({
-        { text = "Route", value = "route", scrollable = false },
-        { text = "Settings", value = "settings", scrollable = false },
-    }, {
-        x = 0,
-        y = 0,
-        width = 0,
-        widthAnchor = 1.0,
-        height = 620,
-        absolute = true,
-        scrollable = false,
-    })
-    self.routePage = self.tabs:GetPage(1)
-    self.settingsPage = self.tabs:GetPage(2)
 
     local function selected(getterName, default)
         local getter = self.callbacks[getterName]
@@ -192,16 +173,10 @@ function RoutefinderUI:Mount(contentPanel)
         return getter() == true
     end
 
-    local function addTransportToggle(field, text, value, y, getterName,
-        callbackName, default, tooltip)
-        self[field] = self.settingsPage:AddCheckboxButton({
+    local function addTransportToggle(field, text, value, getterName, callbackName, default, tooltip)
+        self[field] = self.view:AddCheckboxButton({
             { text = text, value = value, selected = selected(getterName, default) },
         }, {
-            x = 14,
-            y = y,
-            width = -28,
-            widthAnchor = 1.0,
-            absolute = true,
             tooltip = tooltip,
             onChange = function(_, values)
                 local callback = self.callbacks[callbackName]
@@ -210,15 +185,7 @@ function RoutefinderUI:Mount(contentPanel)
         })
     end
 
-    self.settingsPage:AddTitle({
-        text = "Teleports",
-        x = 14,
-        y = 8,
-        width = -28,
-        widthAnchor = 1.0,
-        height = 28,
-        absolute = true,
-    })
+    self.view:AddTitle("Teleports")
 
     local minimumTeleportDistance = 0
     if self.callbacks.getMinimumTeleportDistance then
@@ -227,21 +194,8 @@ function RoutefinderUI:Mount(contentPanel)
             math.tointeger(tonumber(self.callbacks.getMinimumTeleportDistance()) or 0) or 0
         ))
     end
-    self.teleportDistanceText = self.settingsPage:AddText({
-        text = teleportDistanceLabel(minimumTeleportDistance),
-        x = 14,
-        y = 38,
-        width = -28,
-        widthAnchor = 1.0,
-        height = 24,
-        absolute = true,
-    })
-    self.teleportDistanceSlider = self.settingsPage:AddSlider({
-        x = 14,
-        y = 64,
-        width = -28,
-        widthAnchor = 1.0,
-        absolute = true,
+    self.teleportDistanceText = self.view:AddText(teleportDistanceLabel(minimumTeleportDistance))
+    self.teleportDistanceSlider = self.view:AddSlider({
         min = 0,
         max = MAXIMUM_TELEPORT_DISTANCE,
         step = TELEPORT_DISTANCE_STEP,
@@ -258,94 +212,38 @@ function RoutefinderUI:Mount(contentPanel)
         end,
     })
 
-    addTransportToggle("lodestoneToggle", "Use lodestones", "lodestones", 104,
+    addTransportToggle("lodestoneToggle", "Use lodestones", "lodestones",
         "getUseLodestones", "onLodestonesChanged", true,
         "Uses only lodestones detected as unlocked for this character.")
-    addTransportToggle(
-        "spellbookToggle", "Use spellbook teleports", "spellbooks", 148,
+    addTransportToggle("spellbookToggle", "Use spellbook teleports", "spellbooks",
         "getUseSpellbookTeleports", "onSpellbookTeleportsChanged", true,
         "Uses teleport spells that the ability book reports as currently castable.")
 
-    self.settingsPage:AddTitle({
-        text = "Transports",
-        x = 14,
-        y = 200,
-        width = -28,
-        widthAnchor = 1.0,
-        height = 28,
-        absolute = true,
-    })
-    addTransportToggle("boatsToggle", "Use boats", "boats", 230,
+    self.view:AddTitle("Transports")
+    addTransportToggle("boatsToggle", "Use boats", "boats",
         "getUseBoatTransports", "onBoatTransportsChanged", true,
         "Uses ferries, passenger boats, and other non-charter sea routes.")
-    addTransportToggle("charterShipsToggle", "Use charter ships", "charters", 274,
+    addTransportToggle("charterShipsToggle", "Use charter ships", "charters",
         "getUseCharterShips", "onCharterShipsChanged", false,
         "Uses paid charter-ship routes when their quest requirements are met.")
-    addTransportToggle(
-        "spiritTreesToggle", "Use spirit trees", "spirit_trees", 318,
+    addTransportToggle("spiritTreesToggle", "Use spirit trees", "spirit_trees",
         "getUseSpiritTrees", "onSpiritTreesChanged", true,
         "Uses permanent and detected player-grown spirit trees.")
-    addTransportToggle("fairyRingsToggle", "Use fairy rings", "fairy_rings", 362,
+    addTransportToggle("fairyRingsToggle", "Use fairy rings", "fairy_rings",
         "getUseFairyRings", "onFairyRingsChanged", true,
         "Uses fairy rings when current quest and access requirements are known.")
-    addTransportToggle(
-        "orthenDevicesToggle", "Use Orthen devices", "orthen_devices", 406,
+    addTransportToggle("orthenDevicesToggle", "Use Orthen devices", "orthen_devices",
         "getUseOrthenDevices", "onOrthenDevicesChanged", true,
         "Uses Orthen teleportation devices detected as unlocked for this character.")
-    addTransportToggle(
-        "magicCarpetsToggle", "Use magic carpets", "magic_carpets", 450,
+    addTransportToggle("magicCarpetsToggle", "Use magic carpets", "magic_carpets",
         "getUseMagicCarpets", "onMagicCarpetsChanged", true,
         "Uses unlocked magic-carpet stations; paid journeys require coins.")
-    self.routePage:AddSimpleButton("Inspect world map", function()
+
+    self.view:AddTitle("Diagnostics")
+    self.view:AddSimpleButton("Inspect world map", function()
         self.callbacks.onInspectWorldMapMenu()
-    end, { x = 14, y = 16, height = 40, absolute = true, width = 220 })
-    self.routePage:AddText({
-        text = "Surface map: right-click and choose Set Shortest Path destination. You can pan beyond the player pin.",
-        x = 14,
-        y = 70,
-        width = -28,
-        widthAnchor = 1.0,
-        height = 64,
-        absolute = true,
-    })
-    self.menuInspectionText = self.routePage:AddText({
-        text = self.menuInspectionStatus,
-        x = 14,
-        y = 142,
-        width = -28,
-        widthAnchor = 1.0,
-        height = 88,
-        absolute = true,
-    })
-    self.selectionText = self.routePage:AddText({
-        text = self.selection,
-        x = 14,
-        y = 248,
-        width = -28,
-        widthAnchor = 1.0,
-        height = 40,
-        absolute = true,
-    })
-    self.statusText = self.routePage:AddText({
-        text = self.status,
-        x = 14,
-        y = 298,
-        width = -28,
-        widthAnchor = 1.0,
-        height = 56,
-        absolute = true,
-    })
-    self.routePage:AddSimpleButton("Clear route", function()
-        self.callbacks.onClear()
-    end, { x = 14, y = 370, absolute = true, width = 150 })
-
-end
-
-function RoutefinderUI:SetStatus(status)
-    self.status = status
-    if self.statusText then
-        self.statusText.content = status
-    end
+    end)
+    self.menuInspectionText = self.view:AddText(self.menuInspectionStatus)
 end
 
 function RoutefinderUI:SetMenuInspectionStatus(text)
@@ -377,20 +275,6 @@ function RoutefinderUI:ClearLodestoneInstruction()
     end
 end
 
-function RoutefinderUI:ClearPin()
-    self.destination = nil
-    self.selection = "No destination selected."
-    if self.selectionText then self.selectionText.content = self.selection end
-end
-
-function RoutefinderUI:SetDestination(coordinate, adjusted)
-    self.destination = coordinate
-    self.selection = (adjusted and "Adjusted destination: " or "Chosen destination: ")
-        .. Coordinates.Format(coordinate)
-    if self.selectionText then self.selectionText.content = self.selection end
-end
-
-
 function RoutefinderUI:SetPlayerPosition(_coordinate)
     if self.lodestoneInstruction then
         self.lodestoneInstruction:Update()
@@ -415,15 +299,12 @@ function RoutefinderUI:ClearPlayerPosition()
     end
 end
 
-function RoutefinderUI:_DestroyContent()
+function RoutefinderUI:_DestroySettings()
     if self.view then
         self.view:Destroy()
         self.view = nil
     end
-    self.contentPanel = nil
-    self.tabs = nil
-    self.routePage = nil
-    self.settingsPage = nil
+    self.settingsPanel = nil
     self.lodestoneToggle = nil
     self.spellbookToggle = nil
     self.boatsToggle = nil
@@ -434,8 +315,6 @@ function RoutefinderUI:_DestroyContent()
     self.magicCarpetsToggle = nil
     self.teleportDistanceText = nil
     self.teleportDistanceSlider = nil
-    self.selectionText = nil
-    self.statusText = nil
     self.menuInspectionText = nil
 end
 
@@ -443,7 +322,7 @@ function RoutefinderUI:Destroy()
     self:ClearLodestoneInstruction()
     self:ClearPlayerMessage()
     self:SetPathCalculationActive(false)
-    self:_DestroyContent()
+    self:_DestroySettings()
 end
 
 return RoutefinderUI

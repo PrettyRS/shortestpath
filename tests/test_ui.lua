@@ -7,10 +7,7 @@ local nativeParent = {
     width = 420, height = 300, visibleGlobal = true,
     Destroy = function() error("the native parent belongs to the client") end,
 }
-local tabEntries
-local tabOptions
 local buttons = {}
-local buttonOptions = {}
 local settingsTitles = {}
 local settingsCheckboxes = {}
 local sliderOptions
@@ -36,38 +33,16 @@ local function textComponent(options)
     })
 end
 
-local function makePage(kind)
-    local page = {}
-    function page:AddText(options)
-        return textComponent(options)
-    end
-    function page:AddTitle(options)
-        if kind == "settings" then settingsTitles[#settingsTitles + 1] = options end
-        return textComponent(options)
-    end
-    function page:AddCheckboxButton(choices, options)
-        assert(kind == "settings")
-        settingsCheckboxes[choices[1].value] = { choice = choices[1], options = options }
-        return {}
-    end
-    function page:AddSlider(options)
-        assert(kind == "settings")
-        sliderOptions = options
-        return {}
-    end
-    function page:AddSimpleButton(label, callback, options)
-        for _, width in ipairs({ 300, 520 }) do
-            local left = options.x or 0
-            -- SimpleButton uses fixed dimensions; its root does not apply widthAnchor.
-            local right = left + options.width
-            assert(left >= 0 and right > left and right <= width,
-                "route actions must remain visible in narrow and wide native panels")
-        end
-        buttons[label] = callback
-        buttonOptions[label] = options
-        return {}
-    end
-    return page
+local function addFlowComponent(view, kind, options, text)
+    options = options or {}
+    assert(options.y == nil and not options.absolute, "native settings controls must remain in scrollable flow")
+    local heights = { title = 34, text = 28, checkbox = 44, slider = 40, button = 44 }
+    local component = text and textComponent({ text = text }) or {}
+    component.y = view.contentHeight
+    component.height = heights[kind]
+    view.contentHeight = view.contentHeight + component.height
+    view.scrollbarVisible = view.contentHeight > view.height
+    return component
 end
 
 ui = { Interfaces = { GetComponent = function() return {} end } }
@@ -90,19 +65,45 @@ prettyui = {
             mountedParent = parent
             viewOptions = options
             settingsTitles = {}
-            local pages = { makePage("route"), makePage("settings") }
+            settingsCheckboxes = {}
+            buttons = {}
             local instance = {
                 width = options.width,
                 height = options.height,
+                contentHeight = 0,
+                scrollY = 0,
+                scrollbarVisible = false,
                 resizes = 0,
                 SetSize = function(self, width, height)
                     self.width, self.height = width, height
+                    self.scrollbarVisible = self.contentHeight > height
+                    self.scrollY = math.min(self.scrollY, math.max(0, self.contentHeight - height))
                     self.resizes = self.resizes + 1
                 end,
-                AddTabs = function(_, entries, tabSettings)
-                    tabEntries = entries
-                    tabOptions = tabSettings
-                    return { GetPage = function(_, index) return pages[index] end }
+                ScrollBy = function(self, delta)
+                    assert(options.scrollable ~= false)
+                    self.scrollY = math.max(0, math.min(self.contentHeight - self.height, self.scrollY + delta))
+                end,
+                AddTitle = function(self, value)
+                    local title = type(value) == "string" and value or value.text
+                    settingsTitles[#settingsTitles + 1] = title
+                    return addFlowComponent(self, "title", type(value) == "table" and value or nil, title)
+                end,
+                AddText = function(self, value)
+                    local text = type(value) == "string" and value or value.text
+                    return addFlowComponent(self, "text", type(value) == "table" and value or nil, text)
+                end,
+                AddCheckboxButton = function(self, choices, controlOptions)
+                    settingsCheckboxes[choices[1].value] = { choice = choices[1], options = controlOptions }
+                    return addFlowComponent(self, "checkbox", controlOptions)
+                end,
+                AddSlider = function(self, controlOptions)
+                    sliderOptions = controlOptions
+                    return addFlowComponent(self, "slider", controlOptions)
+                end,
+                AddSimpleButton = function(self, label, callback, controlOptions)
+                    buttons[label] = callback
+                    return addFlowComponent(self, "button", controlOptions)
                 end,
                 Destroy = function(self) self.destroyed = true end,
             }
@@ -128,12 +129,10 @@ prettyui = {
 local currentPlayerEntity = { isValid = true, position = { x = 3200.25, z = 3201.5 } }
 local changedTransportSettings = {}
 local selectedTeleportDistance
-local clearCount = 0
 local inspections = 0
 local RoutefinderUI = require("src/ui")
 local view = RoutefinderUI.new({
     getPlayerEntity = function() return currentPlayerEntity end,
-    onClear = function() clearCount = clearCount + 1 end,
     onInspectWorldMapMenu = function() inspections = inspections + 1 end,
     getUseLodestones = function() return false end,
     onLodestonesChanged = function(value) changedTransportSettings.lodestones = value end,
@@ -155,28 +154,32 @@ local view = RoutefinderUI.new({
     onMinimumTeleportDistanceChanged = function(value) selectedTeleportDistance = value end,
 })
 
-local function testNativeContent()
+local function testNativeSettings()
     view:SetMenuInspectionStatus("Capture armed")
-    view:Mount(nativeParent)
+    view:MountSettings(nativeParent)
     local original = viewInstance
     assert(mountedParent == nativeParent)
-    assert(viewOptions.categoryID == "auto")
+    assert(viewOptions.categoryID == "auto" and viewOptions.scrollable ~= false)
     assert(original.width == nativeParent.width and original.height == nativeParent.height,
-        "the mounted view must start at the actual content panel size, not zero")
+        "the mounted view must use the actual native settings panel size")
+    assert(original.scrollbarVisible, "transport settings should scroll within a short native panel")
     assert(view.menuInspectionText.content == "Capture armed")
-    view:Mount(nativeParent)
+    view:MountSettings(nativeParent)
     assert(original.destroyed and viewInstance ~= original,
         "a repeated ready event must rebuild children cleared by the native host")
     assert(view.menuInspectionText.content == "Capture armed",
         "capture instructions must survive native layer remounting")
-    assert(tabEntries[1].text == "Route" and tabEntries[2].text == "Settings")
-    assert(tabOptions.scrollable == false)
     view:AdvanceLogicTick()
     assert(viewInstance.resizes == 0, "unchanged panel dimensions should not trigger layout work")
-    nativeParent.width, nativeParent.height = 300, 240
+    nativeParent.width, nativeParent.height = 300, 140
     view:AdvanceLogicTick()
-    assert(viewInstance.width == 300 and viewInstance.height == 240,
+    assert(viewInstance.width == 300 and viewInstance.height == 140,
         "native panel resizing must resize the mounted view")
+    assert(viewInstance.scrollbarVisible, "a short settings panel must stay scrollable")
+    viewInstance:ScrollBy(1000)
+    assert(viewInstance.scrollY > 0)
+    assert(view.menuInspectionText.y + view.menuInspectionText.height <= viewInstance.scrollY + viewInstance.height,
+        "the diagnostic status must be reachable by scrolling")
     view:AdvanceLogicTick()
     assert(viewInstance.resizes == 1, "the resized panel should settle without repeated layouts")
     nativeParent.visibleGlobal = false
@@ -190,57 +193,44 @@ local function testNativeContent()
 end
 
 local function testSettings()
-    assert(#settingsTitles == 2)
-    assert(settingsTitles[1].text == "Teleports")
-    assert(settingsTitles[2].text == "Transports")
-    assert(settingsCheckboxes.icons == nil and settingsCheckboxes.track_player == nil)
-    assert(settingsCheckboxes.lodestones.choice.selected == false)
-    assert(settingsCheckboxes.spellbooks.choice.selected == true)
-    assert(settingsCheckboxes.boats.choice.selected == true)
-    assert(settingsCheckboxes.charters.choice.selected == false)
-    assert(settingsCheckboxes.spirit_trees.choice.selected == true)
-    assert(settingsCheckboxes.fairy_rings.choice.selected == true)
-    assert(settingsCheckboxes.orthen_devices.choice.selected == true)
-    assert(settingsCheckboxes.magic_carpets.choice.selected == true)
-    settingsCheckboxes.charters.options.onChange(nil, { "charters" })
-    settingsCheckboxes.orthen_devices.options.onChange(nil, {})
-    settingsCheckboxes.magic_carpets.options.onChange(nil, {})
-    assert(changedTransportSettings.charters == true)
-    assert(changedTransportSettings.orthen_devices == false)
-    assert(changedTransportSettings.magic_carpets == false)
+    assert(#settingsTitles == 3)
+    assert(settingsTitles[1] == "Teleports")
+    assert(settingsTitles[2] == "Transports")
+    assert(settingsTitles[3] == "Diagnostics")
+    local expected = {
+        lodestones = false,
+        spellbooks = true,
+        boats = true,
+        charters = false,
+        spirit_trees = true,
+        fairy_rings = true,
+        orthen_devices = true,
+        magic_carpets = true,
+    }
+    for value, initial in pairs(expected) do
+        local control = assert(settingsCheckboxes[value], "missing transport preference " .. value)
+        assert(control.choice.selected == initial)
+        assert(type(control.options.tooltip) == "string" and #control.options.tooltip > 0)
+        control.options.onChange(nil, initial and {} or { value })
+        assert(changedTransportSettings[value] == not initial, "toggle must update " .. value)
+    end
     assert(sliderOptions.min == 0 and sliderOptions.max == 250)
     assert(sliderOptions.step == 10 and sliderOptions.value == 100)
+    assert(view.teleportDistanceText.content == "Minimum teleport distance: 100 tiles")
+    sliderOptions.onChange(nil, 0)
+    assert(selectedTeleportDistance == 0)
+    assert(view.teleportDistanceText.content == "Minimum teleport distance: none")
     sliderOptions.onChange(nil, 250)
     assert(selectedTeleportDistance == 250)
     assert(view.teleportDistanceText.content == "Minimum teleport distance: 250 tiles")
+    assert(sliderOptions.tooltip == "Do not suggest teleports when the destination is within this many tiles.")
 end
 
-local function testRouteControls()
-    local inspector = buttonOptions["Inspect world map"]
-    assert(inspector.y + inspector.height + 60 <= nativeParent.height,
-        "the inspector must be visible below the tab header without scrolling")
+local function testDiagnostics()
     buttons["Inspect world map"]()
     assert(inspections == 1, "the inspector button should arm a capture")
     view:SetMenuInspectionStatus("Right-click a map tile")
     assert(view.menuInspectionText.content == "Right-click a map tile")
-end
-
-local function testDestination()
-    local tile = { x = 3201, z = 3202, level = 0, mapSquareX = 50, mapSquareZ = 50, localX = 1, localZ = 2 }
-    view:SetDestination(tile, false)
-    assert(view.selectionText.content == "Chosen destination: 0,50,50,1,2")
-    view:SetDestination(tile, true)
-    assert(view.selectionText.content == "Adjusted destination: 0,50,50,1,2")
-    view:SetStatus("Following route")
-    assert(view.statusText.content == "Following route")
-    buttons["Clear route"]()
-    assert(clearCount == 1)
-    view:ClearPin()
-    assert(view.destination == nil)
-    assert(view.selectionText.content == "No destination selected.")
-    view:SetDestination(tile, false)
-    view:ClearPin()
-    assert(view.selectionText.content == "No destination selected.")
 end
 
 local function testTransportTooltip()
@@ -313,33 +303,32 @@ local function testTeardownAndRebuild()
     local indicator = tooltip
     view:ShowFailure("Temporary")
     local message = tooltip
-    local oldContent = viewInstance
-    view:Mount(nativeParent)
-    assert(oldContent.destroyed and not instruction.destroyed
+    view:SetMenuInspectionStatus("Inspection remains")
+    local oldSettings = viewInstance
+    view:MountSettings(nativeParent)
+    assert(oldSettings.destroyed and not instruction.destroyed
         and not indicator.destroyed and not message.destroyed,
-        "remounting native controls must not dismiss player-anchored route feedback")
-    local content = viewInstance
+        "remounting native settings must not dismiss player-anchored route feedback")
+    assert(view.menuInspectionText.content == "Inspection remains")
+    local settings = viewInstance
     view:Destroy()
     assert(instruction.destroyed and indicator.destroyed and message.destroyed)
     assert(logicCallbacks.routefinder_ephemeral_player_message == nil)
-    assert(content.destroyed)
-    assert(view.view == nil and view.contentPanel == nil)
+    assert(settings.destroyed)
+    assert(view.view == nil and view.settingsPanel == nil)
     assert(view.menuInspectionText == nil, "teardown should discard the diagnostic status component")
-    local later = RoutefinderUI.new({
-        onClear = function() end,
-    })
+    local later = RoutefinderUI.new({})
     later:SetMenuInspectionStatus("Capture armed before opening")
-    later:Mount(nativeParent)
+    later:MountSettings(nativeParent)
     assert(later.menuInspectionText.content == "Capture armed before opening")
     later:Destroy()
 end
 
-testNativeContent()
+testNativeSettings()
 testSettings()
-testRouteControls()
-testDestination()
+testDiagnostics()
 testTransportTooltip()
 testCalculationIndicator()
 testPlayerMessages()
 testTeardownAndRebuild()
-print("ui route controls tests passed")
+print("ui settings tests passed")

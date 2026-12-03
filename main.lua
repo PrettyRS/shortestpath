@@ -106,12 +106,6 @@ local worldMap
 local worldMapMenu
 
 
-local function setStatus(status)
-    if ui then
-        ui:SetStatus(status)
-    end
-end
-
 local function updateCalculationIndicator()
     if ui then
         ui:SetPathCalculationActive(
@@ -122,10 +116,9 @@ local function updateCalculationIndicator()
     end
 end
 
-local function setFailure(status)
+local function setFailure(message)
     updateCalculationIndicator()
-    setStatus(status)
-    if ui then ui:ShowFailure(status) end
+    if ui then ui:ShowFailure(message) end
 end
 
 local function routeDebug(message)
@@ -398,22 +391,10 @@ local function updateTransportInstruction(
     return false
 end
 
-local function updateRouteStatus(coordinate)
-    if searchJob or #route == 0 then return end
-    local hasTransport = updateTransportInstruction(
-        route, routeTransitions, routeCursor, coordinate)
-    local tilesRemaining = math.max(0, #route - routeCursor) + routeCursorDistance
-    if hasTransport then
-        setStatus(string.format(
-            "%d tiles remaining · transport route",
-            tilesRemaining
-        ))
-        return
-    end
-    if routeCursorExact and routeCursor == #route then
-        setStatus("Destination reached.")
-    else
-        setStatus(string.format("%d tiles remaining · collision-aware route", tilesRemaining))
+local function updateNativeTransportInstruction(coordinate)
+    if not searchJob and #route > 0 then
+        updateTransportInstruction(
+            route, routeTransitions, routeCursor, coordinate)
     end
 end
 
@@ -461,7 +442,6 @@ local function beginRouteSearch(isRetry, reason)
     if not RoutePlanner.WarmStep(1) then
         pendingRouteSearch = { isRetry = isRetry == true }
         updateCalculationIndicator()
-        setStatus("Preparing route data...")
         return
     end
     pendingRouteSearch = nil
@@ -469,7 +449,6 @@ local function beginRouteSearch(isRetry, reason)
     local playerCoord = physicalPlayerCoordinate()
     if not playerCoord then
         waitingForPlayerPosition = true
-        setStatus("Waiting for the player position...")
         return
     end
 
@@ -551,13 +530,6 @@ local function beginRouteSearch(isRetry, reason)
         attempt = routeSearchAttempt,
     }
     updateCalculationIndicator()
-    if job.transport then
-        setStatus(string.format("Calculating route via %s...", job.transport.name))
-    elseif job.linkCount > 0 then
-        setStatus(string.format("Calculating route through %d map link%s...", job.linkCount, job.linkCount == 1 and "" or "s"))
-    else
-        setStatus("Calculating collision-aware route...")
-    end
 end
 
 local function advanceRouteSearch()
@@ -575,13 +547,7 @@ local function advanceRouteSearch()
         searchJob.pathfinder,
         SEARCH_EXPANSIONS_PER_FRAME
     )
-    if not done then
-        setStatus(string.format(
-            "Calculating collision-aware route... %d tiles checked",
-            searchJob.pathfinder.visited or 0
-        ))
-        return
-    end
+    if not done then return end
 
     local completedSearch = searchJob
     searchJob = nil
@@ -609,9 +575,6 @@ local function advanceRouteSearch()
             and (routeError == "No walkable route could be found."
                 or routeError == "No route found within the search limit.") then
             beginRouteSearch(true, "automatic retry after pathfinding failure")
-            if searchJob then
-                setStatus("Retrying route with warmed collision data...")
-            end
             return
         end
         setFailure(routeError)
@@ -627,7 +590,6 @@ local function advanceRouteSearch()
             resolvedTargetZ,
             destination.level
         )
-        ui:SetDestination(destination, true)
         updateDestinationHint()
     end
 
@@ -642,13 +604,12 @@ local function advanceRouteSearch()
 
     updateRouteCursor(playerCoordinate())
     worldMap:SetPath(destination, route, routeTransitions, routeCursor)
-    updateRouteStatus(physicalPlayerCoordinate())
+    updateNativeTransportInstruction(physicalPlayerCoordinate())
     updateCalculationIndicator()
 end
 
 local function findRoute(coordinate)
     destination = coordinate
-    ui:SetDestination(coordinate, false)
     beginRouteSearch(false, "new native world-map destination selected")
     updateDestinationHint()
 end
@@ -670,10 +631,8 @@ local function clearRoute()
     rejectedFairyRingOrigins = {}
     rejectedFairyRingDestinations = {}
     resetRouteDebug()
-    ui:ClearPin()
     ui:ClearLodestoneInstruction()
     updateCalculationIndicator()
-    setStatus("Route cleared.")
 end
 
 local function updateDestinationLifecycle()
@@ -695,7 +654,6 @@ local function setBooleanSetting(name, enabled, routeReason)
 end
 
 ui = RoutefinderUI.new({
-    onClear = clearRoute,
     onInspectWorldMapMenu = function()
         menuInspector:Arm()
         ui:SetMenuInspectionStatus("Open the map and hover the player pin, then press Ctrl+Shift+F8. Pan/zoom and press again. Close the map to stop.")
@@ -1083,9 +1041,8 @@ function ShortestPath.ClearPath()
     deactivateApiRoute("cleared")
 end
 
-Event.ContentLayerReady.Subscribe("routefinder_mount_content", function(event)
-    local contentPanel = event.component
-    ui:Mount(contentPanel)
+Event.SettingsLayerReady.Subscribe("routefinder_mount_settings", function(event)
+    ui:MountSettings(event.component)
 end)
 
 
@@ -1217,7 +1174,7 @@ Event.ServerLogic.Subscribe("routefinder_update_route", function()
         beginRouteSearch(false, "player is at least 10 tiles from the active route")
         return
     end
-    updateRouteStatus(physicalCoordinate)
+    updateNativeTransportInstruction(physicalCoordinate)
 end)
 
 Event.Draw.Subscribe("routefinder_draw_breadcrumbs", function(drawEvent)
@@ -1230,7 +1187,7 @@ end)
 
 function PluginShutdown()
     DestinationHint.Clear()
-    Event.ContentLayerReady.Unsubscribe("routefinder_mount_content")
+    Event.SettingsLayerReady.Unsubscribe("routefinder_mount_settings")
     Event.Logic.Unsubscribe("routefinder_advance_route")
     Event.ServerLogic.Unsubscribe("routefinder_update_route")
     Event.Draw.Unsubscribe("routefinder_draw_breadcrumbs")

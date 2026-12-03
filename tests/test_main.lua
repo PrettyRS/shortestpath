@@ -10,15 +10,13 @@ RouteDebug = {
     Realtime = function() end,
     Recalculation = function() end,
 }
-local statuses = {}
+local mountedSettingsParents = {}
 local collisionQueries = 0
 local collisionOpen = true
 local playerMarker
-local adjustedPin
 local blockedTiles = {}
 local forcedOpenTiles = {}
 local lodestoneInstruction
-local clearedPins = 0
 local failureMessages = {}
 local destinationReachedCount = 0
 local calculationIndicatorActive = false
@@ -48,9 +46,10 @@ package.loaded["src/ui"] = {
     new = function(value)
         callbacks = value
         return {
-            Mount = function() end,
+            MountSettings = function(_, parent)
+                mountedSettingsParents[#mountedSettingsParents + 1] = parent
+            end,
             AdvanceLogicTick = function() end,
-            SetStatus = function(_, status) statuses[#statuses + 1] = status end,
             ShowFailure = function(_, message)
                 failureMessages[#failureMessages + 1] = message
             end,
@@ -72,15 +71,6 @@ package.loaded["src/ui"] = {
             ClearPlayerPosition = function() playerMarker = nil end,
             SetPathCalculationActive = function(_, active)
                 calculationIndicatorActive = active
-            end,
-            ClearPin = function() clearedPins = clearedPins + 1 end,
-            SetDestination = function(_, coordinate, adjusted)
-                adjustedPin = {
-                    x = coordinate.x,
-                    z = coordinate.z,
-                    level = coordinate.level,
-                    adjusted = adjusted,
-                }
             end,
             SetMenuInspectionStatus = function(_, text) menuInspectionStatus = text end,
             Destroy = function() end,
@@ -188,7 +178,7 @@ Event = {
     MiniMenuOpened = eventType(),
     MiniMenuReady = eventType(),
     KeyDown = eventType(),
-    ContentLayerReady = eventType(),
+    SettingsLayerReady = eventType(),
 }
 GameKey = { F8 = 8 }
 ModifierKey = { CONTROL = 2, SHIFT = 1 }
@@ -301,12 +291,31 @@ package.loaded["src/world_map"] = {
 local shortestPath = dofile("main.lua")
 
 local function selectDestination(target)
-    if target then
-        assert(nativeMapSelect, "native selection must be available")
-        nativeMapSelect(target)
-    else
-        callbacks.onClear()
+    assert(nativeMapSelect, "native selection must be available")
+    nativeMapSelect(target)
+end
+
+local function worldMapButtonMenu()
+    local menu = {
+        entries = { { fullText = "Cancel" }, { fullText = "World Map" } },
+        entryCount = 2,
+    }
+    function menu:Add(label, callback, ...)
+        self.entryCount = self.entryCount + 1
+        self.entries[self.entryCount] = { fullText = label, callback = callback, args = { ... } }
     end
+    function menu:Swap(first, second)
+        self.entries[first], self.entries[second] = self.entries[second], self.entries[first]
+    end
+    eventCallbacks.shortestpath_world_map_clear_route({ miniMenu = menu })
+    return menu
+end
+
+local function clearNativeRouteViaMapButton()
+    local menu = worldMapButtonMenu()
+    assert(menu.entries[2].fullText == "Clear Shortest Path route",
+        "the world-map button should offer to clear the active route")
+    menu.entries[2].callback(table.unpack(menu.entries[2].args))
 end
 assert(type(shortestPath.Start) == "function"
     and type(shortestPath.StartFromPlayer) == "function"
@@ -487,8 +496,16 @@ callbacks.onFairyRingsChanged(false)
 assert(persistentValues.useFairyRings == false,
     "the fairy-ring setting should persist when changed")
 callbacks.onFairyRingsChanged(true)
-local nativeParent = { width = 420, height = 300 }
-eventCallbacks.routefinder_mount_content({ component = nativeParent })
+local firstSettingsParent = { width = 420, height = 300 }
+local secondSettingsParent = { width = 380, height = 250 }
+assert(eventCallbacks.routefinder_mount_content == nil,
+    "native content mounting must not be subscribed")
+eventCallbacks.routefinder_mount_settings({ component = firstSettingsParent })
+eventCallbacks.routefinder_mount_settings({ component = secondSettingsParent })
+assert(#mountedSettingsParents == 2
+    and mountedSettingsParents[1] == firstSettingsParent
+    and mountedSettingsParents[2] == secondSettingsParent,
+    "opening settings again must mount on the newly supplied native parent")
 eventCallbacks.routefinder_update_route()
 assert(playerMarker.x == 100 and playerMarker.z == 100 and playerMarker.level == 0,
     "the map marker should update even when no route is active")
@@ -566,7 +583,7 @@ assert(destinationArrow and destinationArrow.coordFine.x == 4453 * 512 + 256
 regionSourceUnavailable = false
 PluginDependencyUpdate({ pluginIdentifier = "RouteDebug", enabled = false })
 local messagesBeforeDisabledRoute = #debugMessages
-callbacks.onClear()
+clearNativeRouteViaMapButton()
 selectDestination(coordinate(3748, 1602, 0))
 for _ = 1, 32 do eventCallbacks.routefinder_advance_route() end
 assert(#debugMessages == messagesBeforeDisabledRoute,
@@ -579,7 +596,7 @@ assert(destinationArrow == nil,
 assert(mapDestination and mapDestination.x == 3800,
     "an unconfirmed physical destination zone must not hide the selected map destination")
 regionSourceUnavailable = false
-callbacks.onClear()
+clearNativeRouteViaMapButton()
 drawn = {}
 regionMode = false
 regionOffsetX = 0
@@ -592,9 +609,17 @@ callbacks.onSpiritTreesChanged(true)
 callbacks.onFairyRingsChanged(true)
 player = coordinate(3200, 3200, 0)
 selectDestination(coordinate(2760, 3480, 0))
-assert(statuses[#statuses] == "Calculating route via Camelot Teleport...",
+for _ = 1, 32 do eventCallbacks.routefinder_advance_route() end
+local selectedCamelotTeleport = false
+for _, transition in pairs(mapTransitions) do
+    if transition and transition.name == "Camelot Teleport" then
+        selectedCamelotTeleport = true
+        break
+    end
+end
+assert(selectedCamelotTeleport,
     "selecting a route must refresh live spell availability before planning")
-callbacks.onClear()
+clearNativeRouteViaMapButton()
 callbacks.onLodestonesChanged(false)
 callbacks.onSpellbookTeleportsChanged(false)
 callbacks.onBoatTransportsChanged(false)
@@ -695,7 +720,7 @@ eventCallbacks.routefinder_advance_route()
 assert(collisionQueries > initialCollisionQueries,
     "a teleport to a different chunk should recalculate the route")
 
-callbacks.onClear()
+clearNativeRouteViaMapButton()
 drawn = {}
 eventCallbacks.routefinder_draw_breadcrumbs()
 assert(#drawn == 0)
@@ -726,8 +751,6 @@ selectDestination(coordinate(3230, 3220, 0))
 for _ = 1, 3 do eventCallbacks.routefinder_advance_route() end
 assert(lodestoneInstruction == "Lumbridge",
     "the tile overlay should identify the lodestone to use")
-assert(not statuses[#statuses]:find("Use the", 1, true),
-    "the map status should no longer contain the lodestone instruction")
 drawn = {}
 eventCallbacks.routefinder_draw_breadcrumbs()
 assert(#drawn == 0, "remote post-teleport breadcrumbs must remain outside the local radius")
@@ -744,7 +767,6 @@ drawn = {}
 eventCallbacks.routefinder_draw_breadcrumbs()
 assert(#drawn == 0, "arrival within three tiles should remove remaining breadcrumbs")
 
-callbacks.onClear()
 player = coordinate(3104, 3298, 0)
 selectDestination(coordinate(2580, 3853, 0))
 for _ = 1, 512 do eventCallbacks.routefinder_advance_route() end
@@ -763,7 +785,7 @@ eventCallbacks.routefinder_update_route()
 assert(lodestoneInstruction == "Travel with the Sailor to Miscellania",
     "the boat interaction should appear within six tiles of the NPC")
 
-callbacks.onClear()
+clearNativeRouteViaMapButton()
 local originalQuests = config.Quest
 config.Quest = {
     { name = "Tree Gnome Village", hasStartedQuest = true,
@@ -789,14 +811,11 @@ assert(lodestoneInstruction
         == "Use fairy ring CJR to travel to Sinclair Mansion east",
     "the fairy-ring interaction should appear within six tiles of the ring")
 
-callbacks.onClear()
+clearNativeRouteViaMapButton()
 callbacks.onFairyRingsChanged(false)
 callbacks.onSpiritTreesChanged(true)
 player = coordinate(3185, 3511, 0)
 selectDestination(coordinate(2542, 3169, 0))
-assert(statuses[#statuses]:find("Grand Exchange to Tree Gnome Village", 1, true),
-    "the spirit-tree proximity regression must select the intended transition: "
-        .. tostring(statuses[#statuses]))
 for _ = 1, 32 do eventCallbacks.routefinder_advance_route() end
 player = coordinate(3192, 3511, 0)
 eventCallbacks.routefinder_update_route()
@@ -808,7 +827,7 @@ assert(lodestoneInstruction
         == "Travel through the spirit tree to Tree Gnome Village",
     "the spirit-tree interaction should appear within six tiles of the tree")
 
-callbacks.onClear()
+clearNativeRouteViaMapButton()
 config.Quest = originalQuests
 callbacks.onLodestonesChanged(false)
 callbacks.onSpellbookTeleportsChanged(false)
@@ -820,8 +839,6 @@ collisionOpen = false
 forcedOpenTiles["0:120:100"] = true
 selectDestination(coordinate(120, 100, 0))
 eventCallbacks.routefinder_advance_route()
-assert(statuses[#statuses] == "Retrying route with warmed collision data...",
-    "a transient exhausted search should automatically retry once")
 collisionOpen = true
 for _ = 1, 8 do eventCallbacks.routefinder_advance_route() end
 drawn = {}
@@ -830,13 +847,11 @@ assert(#drawn == 20,
     "the automatic retry should complete without requiring a second map click")
 forcedOpenTiles["0:120:100"] = nil
 
-callbacks.onClear()
+clearNativeRouteViaMapButton()
 collisionOpen = false
 selectDestination(coordinate(120, 100, 0))
 eventCallbacks.routefinder_advance_route()
 eventCallbacks.routefinder_advance_route()
-assert(statuses[#statuses] == "No walkable route could be found.",
-    "a genuinely exhausted search should report failure after one retry")
 assert(failureMessages[#failureMessages] == "No walkable route could be found.",
     "a route failure should also appear over the player's tile")
 local queriesAfterFailedRetry = collisionQueries
@@ -845,14 +860,10 @@ assert(collisionQueries == queriesAfterFailedRetry,
     "an unreachable route must not retry indefinitely")
 collisionOpen = true
 
-callbacks.onClear()
+clearNativeRouteViaMapButton()
 blockedTiles["0:104:100"] = true
-adjustedPin = nil
 selectDestination(coordinate(104, 100, 0))
 eventCallbacks.routefinder_advance_route()
-assert(adjustedPin and adjustedPin.adjusted
-    and adjustedPin.x == 103 and adjustedPin.z == 100 and adjustedPin.level == 0,
-    "a blocked destination should move to the closest cardinal walkable tile")
 assert(destinationArrow and destinationArrow.coordFine.x == 103 * 512 + 256,
     "a snapped destination must move the native arrow to the walkable tile")
 assert(mapDestination and mapDestination.x == 103,
@@ -862,17 +873,14 @@ eventCallbacks.routefinder_draw_breadcrumbs()
 assert(#drawn == 3 and drawn[#drawn].x == 103 and drawn[#drawn].z == 100,
     "the route should end at the adjusted map pin")
 
-callbacks.onClear()
+clearNativeRouteViaMapButton()
 blockedTiles["0:104:100"] = nil
 player = coordinate(100, 100, 0)
 selectDestination(coordinate(110, 100, 0))
 eventCallbacks.routefinder_advance_route()
-local clearedBeforeArrival = clearedPins
 local reachedBeforeArrival = destinationReachedCount
 player = coordinate(107, 103, 0)
 eventCallbacks.routefinder_update_route()
-assert(clearedPins == clearedBeforeArrival + 1,
-    "entering the three-tile destination radius should clear the map pin")
 assert(destinationReachedCount == reachedBeforeArrival + 1,
     "clearing a reached destination should show the player a transient message")
 assert(destinationArrow == nil, "arrival must remove the destination hint arrow")
@@ -882,7 +890,6 @@ eventCallbacks.routefinder_draw_breadcrumbs()
 assert(#drawn == 0,
     "entering the destination radius should clear the active route")
 
-callbacks.onClear()
 callbacks.onLodestonesChanged(false)
 callbacks.onSpellbookTeleportsChanged(false)
 callbacks.onBoatTransportsChanged(false)
@@ -909,7 +916,7 @@ end
 
 player = coordinate(100, 100, 0)
 
-selectDestination(nil)
+clearNativeRouteViaMapButton()
 eventCallbacks.routefinder_advance_route()
 drawn = {}
 eventCallbacks.routefinder_draw_breadcrumbs()
@@ -931,7 +938,7 @@ assert(#drawn == 9 and drawn[#drawn].x == 109)
 
 assert(shortestPath.StartFromPlayer(coordinate(105, 100, 0)))
 eventCallbacks.routefinder_advance_route()
-selectDestination(nil)
+clearNativeRouteViaMapButton()
 eventCallbacks.routefinder_advance_route()
 drawn = {}
 eventCallbacks.routefinder_draw_breadcrumbs()
@@ -958,7 +965,7 @@ drawn = {}
 eventCallbacks.routefinder_draw_breadcrumbs()
 assert(#drawn == 10 and drawn[#drawn].x == 110,
     "selecting the same tile again after arrival should start a new native route")
-selectDestination(nil)
+clearNativeRouteViaMapButton()
 eventCallbacks.routefinder_advance_route()
 drawn = {}
 eventCallbacks.routefinder_draw_breadcrumbs()
@@ -1021,18 +1028,7 @@ assert(menuInspectionStatus:find("inspection stopped", 1, true))
 assert(collisionQueries == beforeInspection,
     "diagnostics must not change or recalculate the active destination")
 
-local clearMenu = {
-    entries = { { fullText = "Cancel" }, { fullText = "World Map" } },
-    entryCount = 2,
-}
-function clearMenu:Add(label, callback, ...)
-    self.entryCount = self.entryCount + 1
-    self.entries[self.entryCount] = { fullText = label, callback = callback, args = { ... } }
-end
-function clearMenu:Swap(first, second)
-    self.entries[first], self.entries[second] = self.entries[second], self.entries[first]
-end
-eventCallbacks.shortestpath_world_map_clear_route({ miniMenu = clearMenu })
+local clearMenu = worldMapButtonMenu()
 assert(clearMenu.entries[3].fullText == "World Map"
     and clearMenu.entries[2].fullText == "Clear Shortest Path route",
     "the world-map button must retain its native default beside the route-clear action")
@@ -1047,8 +1043,8 @@ assert(destinationArrow == nil, "shutdown must remove the destination hint arrow
 assert(mapDestination == nil and mapRoute == nil, "shutdown must remove the map marker and route")
 assert(nativeMapDestroyed and nativeMapSelect == nil,
     "shutdown must destroy and release the native destination selector")
-assert(eventCallbacks.routefinder_mount_content == nil,
-    "shutdown must unsubscribe native content mounting")
+assert(eventCallbacks.routefinder_mount_settings == nil,
+    "shutdown must unsubscribe native settings mounting")
 assert(eventCallbacks.shortestpath_world_map_clear_route == nil,
     "shutdown must unsubscribe the world-map button menu")
 assert(eventCallbacks.shortestpath_inspect_world_map_menu == nil

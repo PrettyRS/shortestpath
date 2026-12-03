@@ -2,7 +2,7 @@
   "name": "Shortest Path",
   "description": "Plots a collision- and map-link-aware breadcrumb route to the native world-map destination.",
   "version": "1.0.0",
-  "hasRibbonIcon": true,
+  "hasSettingsIcon": true,
   "contactEmailAddress": "plugins@j3.gg",
   "requiredDependencies": {
     "prettyui": "prettyui"
