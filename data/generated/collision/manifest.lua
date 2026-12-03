@@ -1,1 +1,1 @@
-return {version=2,mapSquareCount=5173,encoding="base64-delta-varint",sharding="mapSquareX"}
+return {version=3,mapSquareCount=2340,referenceMapSquareCount=5247,retainedTileCount=18063466,encoding="base64-delta-varint-retained-runs",sharding="mapSquareX",source="rs3cache",generatedAt="2026-12-03T08:21:04.502323+00:00",sourceIndexSHA256={[5]="104b655d8ccfe912352c18766eeebfac2991ecfa953d70ae21cd0519eaa3edfe",[16]="658b1c46507beb64d58951bf9fab0db0aa821c93c97e3c0b767321b3649afded"}}

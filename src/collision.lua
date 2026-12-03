@@ -91,6 +91,32 @@ local function decodeObjects(encoded)
     return values
 end
 
+local function decodeRetainedRows(encoded)
+    local bytes = decodeBase64(encoded)
+    local rows = {}
+    local offset = 1
+    local previousEnd = 0
+    while offset <= #bytes do
+        local delta, length
+        delta, offset = readVarint(bytes, offset)
+        length, offset = readVarint(bytes, offset)
+        if delta == nil or length == nil then break end
+        local start = previousEnd + delta
+        local finish = start + length
+        previousEnd = finish
+        while start < finish do
+            local localX = start // 64
+            local localZ = start % 64
+            local rowEnd = math.min(finish, (localX + 1) * 64)
+            local count = rowEnd - start
+            local bits = (count == 64 and -1 or ((1 << count) - 1)) << localZ
+            rows[localX] = (rows[localX] or 0) | bits
+            start = rowEnd
+        end
+    end
+    return rows
+end
+
 local function squareKey(mapSquareX, mapSquareZ)
     return mapSquareX .. ":" .. mapSquareZ
 end
@@ -122,10 +148,14 @@ local function tileData(x, z, level)
         plane = {
             nomove = decodeIndices(encoded[1]),
             object = decodeObjects(encoded[2]),
+            retainedRows = encoded[3] ~= nil and decodeRetainedRows(encoded[3]) or nil,
         }
         square[level] = plane
     end
-    local index = (x % 64) * 64 + (z % 64)
+    local localX, localZ = x % 64, z % 64
+    local rows = plane.retainedRows
+    if rows ~= nil and ((rows[localX] or 0) & (1 << localZ)) == 0 then return nil end
+    local index = localX * 64 + localZ
     return plane.nomove[index] == true, plane.object[index] or 0
 end
 

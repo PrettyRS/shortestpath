@@ -21,14 +21,17 @@ local lodestoneInstruction
 local clearedPins = 0
 local failureMessages = {}
 local destinationReachedCount = 0
-local mapRedraws = 0
 local calculationIndicatorActive = false
-local persistentValues = {
-    showMapIcons = true,
-    windowX = 77,
-    windowY = 99,
-    trackPlayer = true,
-}
+local menuInspectionStatus
+local menuInspectionLogs = {}
+local mapViewport
+log = function(message)
+    if message:find("[ShortestPath map inspect] ", 1, true) then
+        menuInspectionLogs[#menuInspectionLogs + 1] = message
+    end
+end
+Mouse = { GetPosition = function() return nil end }
+local persistentValues = {}
 PersistentDB = {
     GetBool = function(_, key) return persistentValues[key] end,
     SetBool = function(_, key, value)
@@ -45,7 +48,7 @@ package.loaded["src/ui"] = {
     new = function(value)
         callbacks = value
         return {
-            Build = function() return true end,
+            Mount = function() end,
             AdvanceLogicTick = function() end,
             SetStatus = function(_, status) statuses[#statuses + 1] = status end,
             ShowFailure = function(_, message)
@@ -79,7 +82,7 @@ package.loaded["src/ui"] = {
                     adjusted = adjusted,
                 }
             end,
-            RedrawMap = function() mapRedraws = mapRedraws + 1 end,
+            SetMenuInspectionStatus = function(_, text) menuInspectionStatus = text end,
             Destroy = function() end,
         }
     end,
@@ -101,6 +104,10 @@ local function coordinate(x, z, level)
         x = x,
         z = z,
         level = level,
+        mapSquareX = x // 64,
+        mapSquareZ = z // 64,
+        localX = x % 64,
+        localZ = z % 64,
         ToPacked = function(self)
             return self.level * 200000000 + self.x * 16384 + self.z
         end,
@@ -113,6 +120,26 @@ CoordGrid = {
         value.mapSquareX, value.mapSquareZ = mapSquareX, mapSquareZ
         value.localX, value.localZ = localX, localZ
         return value
+    end,
+}
+
+CoordFine = {
+    new = function(level, x, y, z)
+        return { level = level, x = x, y = y, z = z }
+    end,
+}
+local destinationArrow
+local hintAdds = 0
+HintList = {
+    AddArrow = function(args)
+        hintAdds = hintAdds + 1
+        destinationArrow = args
+        return true
+    end,
+    RemoveArrow = function(name)
+        assert(destinationArrow and destinationArrow.name == name,
+            "only the registered destination arrow may be removed")
+        destinationArrow = nil
     end,
 }
 
@@ -157,15 +184,31 @@ Event = {
     Logic = eventType(),
     ServerLogic = eventType(),
     Draw = eventType(),
+    MiniMenuOpened = eventType(),
+    KeyDown = eventType(),
+    ContentLayerReady = eventType(),
 }
+GameKey = { F8 = 8 }
+ModifierKey = { CONTROL = 2, SHIFT = 1 }
 
 id = {
-    Component = {
-        TOPLEVEL_V2_WINDOW_ABILITY_BOOK_MAGIC__ABILITIES_LAYER =
-            "component:magic-abilities",
-    },
+    Component = setmetatable({
+        TOPLEVEL_V2_WINDOW_ABILITY_BOOK_MAGIC__ABILITIES_LAYER = 1,
+        WORLDMAP_V2__GAME_WORLD = 1421 << 16,
+    }, {
+        __pairs = function()
+            return next, {
+                [1] = "TOPLEVEL_V2_WINDOW_ABILITY_BOOK_MAGIC__ABILITIES_LAYER",
+                [1421 << 16] = "WORLDMAP_V2__GAME_WORLD",
+            }, nil
+        end,
+    }),
 }
+id.VarClient = {}
+id.VarPlayer = {}
+id.Interface = {}
 var = {
+    VarClient = {},
     VarPlayer = {
         THAS_TELEPORT_HUBS_VAR1 = { value = (1 << 28) - 1 },
         THAS_TELEPORT_HUBS_VAR2 = { value = 1 },
@@ -184,9 +227,14 @@ config = {
     },
 }
 ui = {
+    ComponentType = {
+        SPRITE = 1, LABEL = 2, LAYER = 3, PANEL = 4,
+        GRID = 5, PAGED_LAYER = 6, PAGED_CAROUSEL = 7, GROUP_BOX = 8,
+    },
     Interfaces = {
         GetComponent = function(_, componentID)
-            if componentID == "component:magic-abilities" then
+            if componentID == id.Component.WORLDMAP_V2__GAME_WORLD then return mapViewport end
+            if componentID == id.Component.TOPLEVEL_V2_WINDOW_ABILITY_BOOK_MAGIC__ABILITIES_LAYER then
                 return {
                     IterateDynamicComponents = function(_, callback)
                         for _, name in ipairs({
@@ -210,6 +258,13 @@ ui = {
         end,
     },
 }
+mapViewport = {
+    interfaceID = 1421, staticID = 0, categoryID = -1, dynamicID = -1,
+    type = ui.ComponentType.LAYER, xyGlobal = { x = 0, y = 32 },
+    width = 3440, height = 1408, visibleGlobal = false,
+    IterateStaticComponents = function() end,
+    IterateDynamicComponents = function() end,
+}
 
 local drawn = {}
 local drawnOptions = {}
@@ -222,7 +277,31 @@ package.loaded["src/breadcrumb"] = {
     end,
 }
 
+local nativeMapSelect
+local nativeMapDestroyed = false
+package.loaded["src/world_map"] = {
+    new = function(onDestination)
+        nativeMapSelect = onDestination
+        return {
+            GetDiagnostic = function() return "fixture selector" end,
+            Destroy = function()
+                nativeMapDestroyed = true
+                nativeMapSelect = nil
+            end,
+        }
+    end,
+}
+
 local shortestPath = dofile("main.lua")
+
+local function selectDestination(target)
+    if target then
+        assert(nativeMapSelect, "native selection must be available")
+        nativeMapSelect(target)
+    else
+        callbacks.onClear()
+    end
+end
 assert(type(shortestPath.Start) == "function"
     and type(shortestPath.StartFromPlayer) == "function"
     and type(shortestPath.ClearPath) == "function",
@@ -259,26 +338,10 @@ local invalidSubscription, invalidSubscriptionError =
     shortestPath.Events.RouteReady.Subscribe("not a callback")
 assert(not invalidSubscription and invalidSubscriptionError,
     "event subscriptions should reject non-functions")
-assert(callbacks.getShowMapIcons() == true,
-    "the map-icon setting should load from persistent storage")
 assert(callbacks.getUseOrthenDevices() == true,
     "Orthen devices should be enabled by default")
 assert(callbacks.getUseMagicCarpets() == true,
     "magic carpets should be enabled by default")
-assert(callbacks.getTrackPlayer() == true,
-    "the player-tracking setting should load from persistent storage")
-callbacks.onTrackPlayerChanged(false)
-assert(persistentValues.trackPlayer == false,
-    "the player-tracking setting should persist when changed")
-assert(callbacks.getWindowPosition().x == 77
-    and callbacks.getWindowPosition().y == 99,
-    "the saved window position should load from persistent storage")
-callbacks.onWindowPositionChanged(222, 333)
-assert(persistentValues.windowX == 222 and persistentValues.windowY == 333,
-    "window position changes should persist across restarts")
-callbacks.onShowMapIconsChanged(false)
-assert(persistentValues.showMapIcons == false,
-    "the map-icon setting should persist when changed")
 callbacks.onLodestonesChanged(false)
 callbacks.onSpellbookTeleportsChanged(false)
 callbacks.onBoatTransportsChanged(false)
@@ -418,7 +481,8 @@ callbacks.onFairyRingsChanged(false)
 assert(persistentValues.useFairyRings == false,
     "the fairy-ring setting should persist when changed")
 callbacks.onFairyRingsChanged(true)
-eventCallbacks.routefinder_build_ui()
+local nativeParent = { width = 420, height = 300 }
+eventCallbacks.routefinder_mount_content({ component = nativeParent })
 eventCallbacks.routefinder_update_route()
 assert(playerMarker.x == 100 and playerMarker.z == 100 and playerMarker.level == 0,
     "the map marker should update even when no route is active")
@@ -436,11 +500,22 @@ regionSourceUnavailable = true
 eventCallbacks.routefinder_update_route()
 assert(playerMarker.x == 100 and playerMarker.z == 100,
     "an unresolved initial region mapping must preserve the last stable position")
+local queriesBeforeSourceMapping = collisionQueries
+selectDestination(coordinate(3749, 1602, 0))
+for _ = 1, 2 do eventCallbacks.routefinder_advance_route() end
+assert(collisionQueries == queriesBeforeSourceMapping,
+    "a selected destination should wait for its initial source-world mapping")
+assert(destinationArrow == nil,
+    "an unmapped regional destination must not place an arrow at source-world coordinates")
+drawn = {}
+eventCallbacks.routefinder_draw_breadcrumbs()
+assert(#drawn == 0,
+    "an unmapped regional player position must not plot a route in physical space")
 regionSourceUnavailable = false
 eventCallbacks.routefinder_update_route()
 assert(playerMarker.x == 3742 and playerMarker.z == 1601,
     "region player positions must use the copied zone's source-world coordinate")
-callbacks.onSelect(coordinate(3749, 1602, 0))
+-- The queued native selection must start when the source-world mapping resolves.
 for _ = 1, 32 do eventCallbacks.routefinder_advance_route() end
 assert(#debugMessages > 0,
     "the optional debug dependency should receive route instrumentation")
@@ -461,6 +536,10 @@ eventCallbacks.routefinder_draw_breadcrumbs()
 assert(#drawn > 0
     and drawn[#drawn].x == 4453 and drawn[#drawn].z == 3394,
     "source-world routes must draw at their copied region coordinates")
+assert(destinationArrow and destinationArrow.coordFine.x == 4453 * 512 + 256
+    and destinationArrow.coordFine.z == 3394 * 512 + 256,
+    "the destination arrow must target the copied region tile, not its source")
+local hintAddsBeforeMappingGap = hintAdds
 regionSourceUnavailable = true
 eventCallbacks.routefinder_update_route()
 assert(playerMarker.x == 3742 and playerMarker.z == 1601,
@@ -469,15 +548,23 @@ drawn = {}
 eventCallbacks.routefinder_draw_breadcrumbs()
 assert(#drawn > 0 and drawn[#drawn].x == 4453 and drawn[#drawn].z == 3394,
     "source-world breadcrumbs must survive a transient region-source lookup gap")
+assert(destinationArrow and destinationArrow.coordFine.x == 4453 * 512 + 256
+    and hintAdds == hintAddsBeforeMappingGap,
+    "a cached region mapping must retain the arrow without registering it again")
 regionSourceUnavailable = false
 PluginDependencyUpdate({ pluginIdentifier = "RouteDebug", enabled = false })
 local messagesBeforeDisabledRoute = #debugMessages
 callbacks.onClear()
-callbacks.onSelect(coordinate(3748, 1602, 0))
+selectDestination(coordinate(3748, 1602, 0))
 for _ = 1, 32 do eventCallbacks.routefinder_advance_route() end
 assert(#debugMessages == messagesBeforeDisabledRoute,
     "disabling the optional dependency should stop route instrumentation")
 PluginDependencyUpdate({ pluginIdentifier = "RouteDebug", enabled = true })
+regionSourceUnavailable = true
+selectDestination(coordinate(3800, 1600, 0))
+assert(destinationArrow == nil,
+    "an unconfirmed destination zone must not use a guessed instance offset")
+regionSourceUnavailable = false
 callbacks.onClear()
 drawn = {}
 regionMode = false
@@ -490,7 +577,7 @@ callbacks.onBoatTransportsChanged(true)
 callbacks.onSpiritTreesChanged(true)
 callbacks.onFairyRingsChanged(true)
 player = coordinate(3200, 3200, 0)
-callbacks.onSelect(coordinate(2760, 3480, 0))
+selectDestination(coordinate(2760, 3480, 0))
 assert(statuses[#statuses] == "Calculating route via Camelot Teleport...",
     "selecting a route must refresh live spell availability before planning")
 callbacks.onClear()
@@ -500,10 +587,13 @@ callbacks.onBoatTransportsChanged(false)
 callbacks.onSpiritTreesChanged(false)
 callbacks.onFairyRingsChanged(false)
 player = coordinate(100, 100, 0)
-callbacks.onSelect(coordinate(108, 100, 0))
+selectDestination(coordinate(108, 100, 0))
+assert(destinationArrow and destinationArrow.coordFine.x == 108 * 512 + 256
+    and destinationArrow.coordFine.z == 100 * 512 + 256,
+    "a native selection must immediately mark the destination tile centre")
+local hintAddsBeforeMovement = hintAdds
 eventCallbacks.routefinder_advance_route()
 local initialCollisionQueries = collisionQueries
-assert(mapRedraws > 0, "a completed route should redraw the world-map path")
 
 eventCallbacks.routefinder_draw_breadcrumbs()
 assert(#drawn == 8, "eight crumbs should be drawn from 100 to 108")
@@ -538,6 +628,8 @@ eventCallbacks.routefinder_draw_breadcrumbs()
 assert(#drawn == 5, "moving backward should restore the remaining crumbs")
 assert(collisionQueries == initialCollisionQueries,
     "ordinary movement must not recalculate the plotted route")
+assert(hintAdds == hintAddsBeforeMovement,
+    "ordinary movement must not replace an unchanged destination arrow")
 
 local beforeDeviationQueries = collisionQueries
 routeEnd = coordinate(103, 50, 0)
@@ -588,7 +680,7 @@ eventCallbacks.routefinder_draw_breadcrumbs()
 assert(#drawn == 0)
 
 player = coordinate(100, 100, 0)
-callbacks.onSelect(coordinate(300, 100, 0))
+selectDestination(coordinate(300, 100, 0))
 assert(calculationIndicatorActive,
     "starting a route should arm the delayed calculation indicator")
 for _ = 1, 512 do eventCallbacks.routefinder_advance_route() end
@@ -609,7 +701,7 @@ callbacks.onBoatTransportsChanged(true)
 callbacks.onSpiritTreesChanged(true)
 callbacks.onFairyRingsChanged(true)
 player = coordinate(3213, 3376, 0)
-callbacks.onSelect(coordinate(3230, 3220, 0))
+selectDestination(coordinate(3230, 3220, 0))
 for _ = 1, 3 do eventCallbacks.routefinder_advance_route() end
 assert(lodestoneInstruction == "Lumbridge",
     "the tile overlay should identify the lodestone to use")
@@ -633,7 +725,7 @@ assert(#drawn == 0, "arrival within three tiles should remove remaining breadcru
 
 callbacks.onClear()
 player = coordinate(3104, 3298, 0)
-callbacks.onSelect(coordinate(2580, 3853, 0))
+selectDestination(coordinate(2580, 3853, 0))
 for _ = 1, 512 do eventCallbacks.routefinder_advance_route() end
 assert(lodestoneInstruction == "Fremennik Province",
     "a chained boat route should first instruct the remote lodestone teleport")
@@ -666,7 +758,7 @@ callbacks.onBoatTransportsChanged(false)
 callbacks.onSpiritTreesChanged(false)
 callbacks.onFairyRingsChanged(true)
 player = coordinate(2730, 3351, 0)
-callbacks.onSelect(coordinate(2705, 3576, 0))
+selectDestination(coordinate(2705, 3576, 0))
 for _ = 1, 32 do eventCallbacks.routefinder_advance_route() end
 assert(lodestoneInstruction == nil,
     "the fairy-ring interaction should remain hidden ten tiles from the ring")
@@ -680,7 +772,7 @@ callbacks.onClear()
 callbacks.onFairyRingsChanged(false)
 callbacks.onSpiritTreesChanged(true)
 player = coordinate(3185, 3511, 0)
-callbacks.onSelect(coordinate(2542, 3169, 0))
+selectDestination(coordinate(2542, 3169, 0))
 assert(statuses[#statuses]:find("Grand Exchange to Tree Gnome Village", 1, true),
     "the spirit-tree proximity regression must select the intended transition: "
         .. tostring(statuses[#statuses]))
@@ -705,7 +797,7 @@ callbacks.onFairyRingsChanged(false)
 player = coordinate(100, 100, 0)
 collisionOpen = false
 forcedOpenTiles["0:120:100"] = true
-callbacks.onSelect(coordinate(120, 100, 0))
+selectDestination(coordinate(120, 100, 0))
 eventCallbacks.routefinder_advance_route()
 assert(statuses[#statuses] == "Retrying route with warmed collision data...",
     "a transient exhausted search should automatically retry once")
@@ -719,7 +811,7 @@ forcedOpenTiles["0:120:100"] = nil
 
 callbacks.onClear()
 collisionOpen = false
-callbacks.onSelect(coordinate(120, 100, 0))
+selectDestination(coordinate(120, 100, 0))
 eventCallbacks.routefinder_advance_route()
 eventCallbacks.routefinder_advance_route()
 assert(statuses[#statuses] == "No walkable route could be found.",
@@ -735,11 +827,13 @@ collisionOpen = true
 callbacks.onClear()
 blockedTiles["0:104:100"] = true
 adjustedPin = nil
-callbacks.onSelect(coordinate(104, 100, 0))
+selectDestination(coordinate(104, 100, 0))
 eventCallbacks.routefinder_advance_route()
 assert(adjustedPin and adjustedPin.adjusted
     and adjustedPin.x == 103 and adjustedPin.z == 100 and adjustedPin.level == 0,
     "a blocked destination should move to the closest cardinal walkable tile")
+assert(destinationArrow and destinationArrow.coordFine.x == 103 * 512 + 256,
+    "a snapped destination must move the native arrow to the walkable tile")
 drawn = {}
 eventCallbacks.routefinder_draw_breadcrumbs()
 assert(#drawn == 3 and drawn[#drawn].x == 103 and drawn[#drawn].z == 100,
@@ -748,7 +842,7 @@ assert(#drawn == 3 and drawn[#drawn].x == 103 and drawn[#drawn].z == 100,
 callbacks.onClear()
 blockedTiles["0:104:100"] = nil
 player = coordinate(100, 100, 0)
-callbacks.onSelect(coordinate(110, 100, 0))
+selectDestination(coordinate(110, 100, 0))
 eventCallbacks.routefinder_advance_route()
 local clearedBeforeArrival = clearedPins
 local reachedBeforeArrival = destinationReachedCount
@@ -758,6 +852,7 @@ assert(clearedPins == clearedBeforeArrival + 1,
     "entering the three-tile destination radius should clear the map pin")
 assert(destinationReachedCount == reachedBeforeArrival + 1,
     "clearing a reached destination should show the player a transient message")
+assert(destinationArrow == nil, "arrival must remove the destination hint arrow")
 drawn = {}
 eventCallbacks.routefinder_draw_breadcrumbs()
 assert(#drawn == 0,
@@ -770,7 +865,7 @@ callbacks.onBoatTransportsChanged(false)
 callbacks.onSpiritTreesChanged(false)
 callbacks.onFairyRingsChanged(false)
 player = coordinate(3437, 3458, 0)
-callbacks.onSelect(coordinate(3431, 3328, 0))
+selectDestination(coordinate(3431, 3328, 0))
 for _ = 1, 32 do eventCallbacks.routefinder_advance_route() end
 assert(lodestoneInstruction == nil,
     "the swamp-gate Quick travel instruction should remain hidden seven tiles away")
@@ -779,5 +874,129 @@ eventCallbacks.routefinder_update_route()
 assert(lodestoneInstruction
         == "Right-click the swamp gate and choose Quick travel",
     "the swamp-gate Quick travel instruction should appear within six tiles")
+
+local function finishNativeSearch()
+    for _ = 1, 32 do
+        eventCallbacks.routefinder_advance_route()
+        if not calculationIndicatorActive then return end
+    end
+    error("native-map search did not finish")
+end
+
+player = coordinate(100, 100, 0)
+
+selectDestination(nil)
+eventCallbacks.routefinder_advance_route()
+drawn = {}
+eventCallbacks.routefinder_draw_breadcrumbs()
+assert(#drawn == 0, "Clear route must leave no active native path")
+assert(destinationArrow == nil, "Clear route must remove the destination hint arrow")
+
+-- Replacing a pending search must draw only the newest destination.
+selectDestination(coordinate(300, 100, 0))
+selectDestination(coordinate(109, 100, 0))
+assert(destinationArrow and destinationArrow.coordFine.x == 109 * 512 + 256,
+    "replacing a pending search must immediately replace the destination arrow")
+finishNativeSearch()
+drawn = {}
+eventCallbacks.routefinder_draw_breadcrumbs()
+assert(#drawn == 9 and drawn[#drawn].x == 109)
+
+assert(shortestPath.StartFromPlayer(coordinate(105, 100, 0)))
+eventCallbacks.routefinder_advance_route()
+selectDestination(nil)
+eventCallbacks.routefinder_advance_route()
+drawn = {}
+eventCallbacks.routefinder_draw_breadcrumbs()
+assert(#drawn == 5 and drawn[#drawn].x == 105,
+    "clearing the native route must leave API paths intact")
+assert(destinationArrow == nil,
+    "an independent API path must not retain a cleared native destination arrow")
+shortestPath.ClearPath()
+
+selectDestination(coordinate(110, 100, 0))
+finishNativeSearch()
+player = coordinate(108, 100, 0)
+eventCallbacks.routefinder_update_route()
+eventCallbacks.routefinder_advance_route()
+drawn = {}
+eventCallbacks.routefinder_draw_breadcrumbs()
+assert(#drawn == 0, "arrival must not restart the native route without another selection")
+player = coordinate(100, 100, 0)
+selectDestination(coordinate(110, 100, 0))
+finishNativeSearch()
+drawn = {}
+eventCallbacks.routefinder_draw_breadcrumbs()
+assert(#drawn == 10 and drawn[#drawn].x == 110,
+    "selecting the same tile again after arrival should start a new native route")
+selectDestination(nil)
+eventCallbacks.routefinder_advance_route()
+drawn = {}
+eventCallbacks.routefinder_draw_breadcrumbs()
+assert(#drawn == 0, "Clear route must not resume a previously selected tile")
+selectDestination(coordinate(110, 100, 0))
+finishNativeSearch()
+drawn = {}
+eventCallbacks.routefinder_draw_breadcrumbs()
+assert(#drawn == 10 and drawn[#drawn].x == 110,
+    "selecting the cleared tile again should start a new native route")
+selectDestination(coordinate(109, 100, 0))
+finishNativeSearch()
+local isAvailable = Player.IsAvailable
+Player.IsAvailable = function() return false end
+eventCallbacks.routefinder_advance_route()
+drawn = {}
+eventCallbacks.routefinder_draw_breadcrumbs()
+assert(#drawn == 0, "logging out must discard the native-map route")
+assert(destinationArrow == nil, "logout must remove the destination hint arrow")
+Player.IsAvailable = isAvailable
+eventCallbacks.routefinder_advance_route()
+drawn = {}
+eventCallbacks.routefinder_draw_breadcrumbs()
+assert(#drawn == 0, "logging back in must not resume an old native destination")
+assert(destinationArrow == nil, "login must not restore a discarded destination arrow")
+selectDestination(coordinate(109, 100, 0))
+finishNativeSearch()
+drawn = {}
+eventCallbacks.routefinder_draw_breadcrumbs()
+assert(#drawn == 9 and drawn[#drawn].x == 109,
+    "a fresh native selection after login should resume route calculation")
+assert(destinationArrow, "a fresh selection after login must create a destination arrow")
+local worldIsAvailable = World.IsAvailable
+World.IsAvailable = function() return false end
+eventCallbacks.routefinder_advance_route()
+assert(destinationArrow == nil, "world loading must remove a stale physical destination arrow")
+World.IsAvailable = worldIsAvailable
+eventCallbacks.routefinder_update_route()
+assert(destinationArrow and destinationArrow.coordFine.x == 109 * 512 + 256,
+    "a confirmed destination must regain its arrow when the world becomes available")
+
+local beforeInspection = collisionQueries
+callbacks.onInspectWorldMapMenu()
+assert(menuInspectionStatus:find("Ctrl+Shift+F8", 1, true))
+mapViewport.visibleGlobal = true
+eventCallbacks.shortestpath_inspect_world_map_lifecycle()
+assert(#menuInspectionLogs == 0, "opening the map must not capture transient widget positions")
+eventCallbacks.shortestpath_inspect_world_map_key({
+    gameKey = GameKey.F8, modifiers = 3, isRepeat = false,
+})
+assert(#menuInspectionLogs > 0 and menuInspectionStatus:find("Captured map state #1", 1, true),
+    "the inspection shortcut should report the current settled map")
+mapViewport.visibleGlobal = false
+eventCallbacks.shortestpath_inspect_world_map_lifecycle()
+assert(menuInspectionStatus:find("inspection stopped", 1, true))
+assert(collisionQueries == beforeInspection,
+    "diagnostics must not change or recalculate the active destination")
+
+PluginShutdown()
+assert(destinationArrow == nil, "shutdown must remove the destination hint arrow")
+assert(nativeMapDestroyed and nativeMapSelect == nil,
+    "shutdown must destroy and release the native destination selector")
+assert(eventCallbacks.routefinder_mount_content == nil,
+    "shutdown must unsubscribe native content mounting")
+assert(eventCallbacks.shortestpath_inspect_world_map_menu == nil
+        and eventCallbacks.shortestpath_inspect_world_map_key == nil
+        and eventCallbacks.shortestpath_inspect_world_map_lifecycle == nil,
+    "shutdown must unsubscribe map inspection inputs and lifecycle tracking")
 
 print("main lifecycle tests passed")

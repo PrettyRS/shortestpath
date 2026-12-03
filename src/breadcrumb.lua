@@ -1,6 +1,4 @@
--- Stateless per-frame breadcrumb renderer. Direct drawing deliberately avoids
--- persistent ShapeInstance proxies so a full plugin-list refresh has no native
--- breadcrumb objects to tear down.
+-- Place(coordGrid) to place a breadcrumb at the given coordinate
 local Breadcrumb = {}
 
 local DEFAULT_COLOUR = 0xFFD43BFF
@@ -13,6 +11,9 @@ local LIGHT_Y = 0.80
 local LIGHT_Z = -0.40
 local elapsed = 0.0
 local shapesByScale = {}
+local placed = {}
+local placedElapsed = 0.0
+local PLACED_EVENT = "breadcrumb_draw_placed"
 
 local MODEL_POSITIONS = {
     { -2, 24, -2 }, { -9, 18, 0 }, { 0, 18, -9 }, { 0, 29, 0 },
@@ -102,19 +103,17 @@ local function makeShape(scale)
     return shape
 end
 
-local function bounceOffset(settings)
+local function bounceOffset(settings, time)
     if settings.animated == false then return 0.0 end
     local duration = math.max(0.001,
         tonumber(settings.bounceDuration) or DEFAULT_BOUNCE_DURATION)
     local height = tonumber(settings.bounceHeight) or DEFAULT_BOUNCE_HEIGHT
-    local progress = (elapsed % duration) / duration
+    local progress = (time % duration) / duration
     local eased = (1.0 - math.cos(math.pi * progress)) * 0.5
     return math.abs(math.sin(eased * math.pi)) * height
 end
 
--- Must be called from Event.Draw or Event.EntityDraw.
-function Breadcrumb.Draw(settings)
-    settings = settings or {}
+local function draw(settings, time)
     local coordinate = settings.coordGrid
     if not coordinate then return false, "coordGrid is required" end
 
@@ -135,7 +134,7 @@ function Breadcrumb.Draw(settings)
         shapeData = makeShape(scale * HDOS_TO_FINE_SCALE),
         translation = Vector3.new(
             position.x,
-            groundHeight + heightOffset + bounceOffset(settings),
+            groundHeight + heightOffset + bounceOffset(settings, time),
             position.z),
         ignoreDepth = settings.ignoreDepth == true,
         colour = colourWithOpacity(settings.colour, settings.opacity),
@@ -144,11 +143,41 @@ function Breadcrumb.Draw(settings)
     return true
 end
 
+function Breadcrumb.Draw(settings)
+    return draw(settings or {}, elapsed)
+end
+
+local function drawPlaced(event)
+    placedElapsed = placedElapsed + event.timeDeltaSecs
+    for marker in pairs(placed) do
+        draw(marker, placedElapsed)
+    end
+end
+
+function Breadcrumb.Place(coordGrid)
+    assert(coordGrid, "coordGrid is required")
+    local marker = { coordGrid = coordGrid }
+    if not next(placed) then
+        placedElapsed = 0.0
+        Event.Draw.Subscribe(PLACED_EVENT, drawPlaced)
+    end
+    placed[marker] = true
+    return function()
+        if not placed[marker] then return end
+        placed[marker] = nil
+        if not next(placed) then Event.Draw.Unsubscribe(PLACED_EVENT) end
+    end
+end
+
 function Breadcrumb.BeginFrame(timeDeltaSecs)
     elapsed = elapsed + math.max(0.0, tonumber(timeDeltaSecs) or 0.0)
 end
 
 function Breadcrumb.Reset()
+    if next(placed) then
+        Event.Draw.Unsubscribe(PLACED_EVENT)
+        placed = {}
+    end
     elapsed = 0.0
     shapesByScale = {}
 end

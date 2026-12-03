@@ -3,6 +3,7 @@ local Collision = require("src/collision")
 local RoutePlanner = require("src/route_planner")
 local RoutefinderUI = require("src/ui")
 local Breadcrumb = require("src/breadcrumb")
+local DestinationHint = require("src/destination_hint")
 local LinkRequirements = require("src/link_requirements")
 local Lodestones = require("src/transports/lodestones")
 local StandardSpellbook = require("src/transports/standard_spellbook")
@@ -10,6 +11,8 @@ local AncientSpellbook = require("src/transports/ancient_spellbook")
 local LunarSpellbook = require("src/transports/lunar_spellbook")
 local SpellbookScanner = require("src/transports/spellbook_scanner")
 local OrthenDevices = require("src/transports/orthen_devices")
+local WorldMap = require("src/world_map")
+local WorldMapInspector = require("src/world_map_inspector")
 
 local spellbookDestinations = {}
 for _, provider in ipairs({
@@ -32,6 +35,7 @@ local routeCursorDistance = 0
 local searchJob = nil
 local routeSearchAttempt = 0
 local pendingRouteSearch = nil
+local waitingForPlayerPosition = false
 local apiSearchJob = nil
 local apiPathRoute = nil
 local apiHintRoute = nil
@@ -42,6 +46,7 @@ local apiSearchGeneration = 0
 local rejectedFairyRingOrigins = {}
 local rejectedFairyRingDestinations = {}
 local ui
+local menuInspector
 local settings = {}
 local activeCharacterName = nil
 local unlockedLodestones = nil
@@ -67,8 +72,6 @@ local PUBLIC_VISUAL_OPTIONS = {
 local RECALCULATE_DISTANCE = 10
 local DESTINATION_CLEAR_RADIUS = 3
 local TELEPORT_DISTANCE_STORAGE_KEY = "minimumTeleportDistance"
-local WINDOW_X_STORAGE_KEY = "windowX"
-local WINDOW_Y_STORAGE_KEY = "windowY"
 local MAXIMUM_TELEPORT_DISTANCE_SETTING = 250
 
 local BOOLEAN_SETTING_DEFAULTS = {
@@ -80,8 +83,6 @@ local BOOLEAN_SETTING_DEFAULTS = {
     useFairyRings = true,
     useOrthenDevices = true,
     useMagicCarpets = true,
-    showMapIcons = false,
-    trackPlayer = false,
 }
 
 local function storedBoolean(key, default)
@@ -100,10 +101,8 @@ minimumTeleportDistance = math.max(0, math.min(
     math.tointeger(tonumber(minimumTeleportDistance) or 0) or 0
 ))
 
-local windowPosition = {
-    x = PersistentDB:GetInt(WINDOW_X_STORAGE_KEY),
-    y = PersistentDB:GetInt(WINDOW_Y_STORAGE_KEY),
-}
+local worldMap
+
 
 local function setStatus(status)
     if ui then
@@ -153,10 +152,6 @@ function PluginDependencyUpdate(info)
     if info.pluginIdentifier ~= "RouteDebug" then return end
     routeDebugEnabled = info.enabled == true
     resetRouteDebug()
-end
-
-local function redrawMap()
-    if ui then ui:RedrawMap() end
 end
 
 local function playerEntity()
@@ -253,6 +248,28 @@ local function physicalPlayerCoordinate()
     if not player then return nil end
     local coordinate, mappingReady = sourceWorldCoordinate(player.coordGrid)
     return mappingReady and coordinate or nil
+end
+
+local function updateDestinationHint(player, sourcePlayer)
+    if not destination or not World.IsAvailable() then
+        DestinationHint.Clear()
+        return
+    end
+    player = player or playerEntity()
+    if not player then
+        DestinationHint.Clear()
+        return
+    end
+    if not sourcePlayer then
+        local mappingReady
+        sourcePlayer, mappingReady = sourceWorldCoordinate(player.coordGrid)
+        if not mappingReady then
+            DestinationHint.Clear()
+            return
+        end
+    end
+    DestinationHint.Set(regionCoordinateForSource(
+        destination, player.coordGrid, sourcePlayer))
 end
 
 local function updateCharacter()
@@ -423,6 +440,7 @@ local function beginRouteSearch(isRetry, reason)
         rejectedFairyRingOrigins = {}
         rejectedFairyRingDestinations = {}
     end
+    waitingForPlayerPosition = false
     searchJob = nil
     route = {}
     routeIndexByPacked = {}
@@ -431,7 +449,6 @@ local function beginRouteSearch(isRetry, reason)
     routeCursorExact = true
     routeCursorDistance = 0
     ui:ClearLodestoneInstruction()
-    redrawMap()
     if not destination then
         return
     end
@@ -446,6 +463,7 @@ local function beginRouteSearch(isRetry, reason)
 
     local playerCoord = physicalPlayerCoordinate()
     if not playerCoord then
+        waitingForPlayerPosition = true
         setStatus("Waiting for the player position...")
         return
     end
@@ -605,6 +623,7 @@ local function advanceRouteSearch()
             destination.level
         )
         ui:SetDestination(destination, true)
+        updateDestinationHint()
     end
 
     route = {}
@@ -617,24 +636,21 @@ local function advanceRouteSearch()
     end
 
     updateRouteCursor(playerCoordinate())
-    redrawMap()
     updateRouteStatus(physicalPlayerCoordinate())
     updateCalculationIndicator()
 end
 
 local function findRoute(coordinate)
-    local playerCoord = playerCoordinate()
-    if not playerCoord then
-        setStatus("Waiting for the player position...")
-        return
-    end
-
     destination = coordinate
-    beginRouteSearch(false, "new map destination selected")
+    ui:SetDestination(coordinate, false)
+    beginRouteSearch(false, "new native world-map destination selected")
+    updateDestinationHint()
 end
 
 local function clearRoute()
     destination = nil
+    DestinationHint.Clear()
+    waitingForPlayerPosition = false
     route = {}
     routeIndexByPacked = {}
     routeTransitions = {}
@@ -647,10 +663,22 @@ local function clearRoute()
     rejectedFairyRingOrigins = {}
     rejectedFairyRingDestinations = {}
     resetRouteDebug()
+    ui:ClearPin()
     ui:ClearLodestoneInstruction()
     updateCalculationIndicator()
-    redrawMap()
     setStatus("Route cleared.")
+end
+
+local function updateDestinationLifecycle()
+    if not destination then return end
+    if not playerEntity() then
+        clearRoute()
+    elseif not World.IsAvailable() then
+        DestinationHint.Clear()
+    elseif waitingForPlayerPosition and physicalPlayerCoordinate() then
+        beginRouteSearch(false, "player position became available")
+        updateDestinationHint()
+    end
 end
 
 local function setBooleanSetting(name, enabled, routeReason)
@@ -660,8 +688,11 @@ local function setBooleanSetting(name, enabled, routeReason)
 end
 
 ui = RoutefinderUI.new({
-    onSelect = findRoute,
     onClear = clearRoute,
+    onInspectWorldMapMenu = function()
+        menuInspector:Arm()
+        ui:SetMenuInspectionStatus("Open the map and hover the player pin, then press Ctrl+Shift+F8. Pan/zoom and press again. Close the map to stop.")
+    end,
     onLodestonesChanged = function(enabled)
         setBooleanSetting("useLodestones", enabled, "lodestone setting changed")
     end,
@@ -697,14 +728,6 @@ ui = RoutefinderUI.new({
         setBooleanSetting(
             "useMagicCarpets", enabled, "magic-carpet setting changed")
     end,
-    getShowMapIcons = function() return settings.showMapIcons end,
-    onShowMapIconsChanged = function(enabled)
-        setBooleanSetting("showMapIcons", enabled)
-    end,
-    getTrackPlayer = function() return settings.trackPlayer end,
-    onTrackPlayerChanged = function(enabled)
-        setBooleanSetting("trackPlayer", enabled)
-    end,
     getMinimumTeleportDistance = function()
         return minimumTeleportDistance
     end,
@@ -716,37 +739,19 @@ ui = RoutefinderUI.new({
         PersistentDB:SetInt(TELEPORT_DISTANCE_STORAGE_KEY, minimumTeleportDistance)
         if destination then beginRouteSearch(false, "minimum teleport distance changed") end
     end,
-    getWindowPosition = function()
-        return windowPosition
-    end,
-    onWindowPositionChanged = function(x, y)
-        windowPosition.x = x
-        windowPosition.y = y
-        PersistentDB:SetInt(WINDOW_X_STORAGE_KEY, x)
-        PersistentDB:SetInt(WINDOW_Y_STORAGE_KEY, y)
-    end,
     getPlayerEntity = playerEntity,
-    getPlayerCoordinate = physicalPlayerCoordinate,
-    getMapPath = function()
-        local mapRouteCursor = routeCursor
-        local mapRouteCursorExact = routeCursorExact
-        local physicalCoordinate = physicalPlayerCoordinate()
-        if physicalCoordinate then
-            local packed = physicalCoordinate:ToPacked()
-            if routeIndexByPacked[packed] then
-                mapRouteCursor = routeIndexByPacked[packed]
-                mapRouteCursorExact = true
-            end
-        end
-        return {
-            route = route,
-            routeTransitions = routeTransitions,
-            routeCursor = mapRouteCursor,
-            routeCursorExact = mapRouteCursorExact,
-            connectorRoute = {},
-        }
-    end,
 })
+
+worldMap = WorldMap.new(findRoute)
+
+menuInspector = WorldMapInspector.new(function(index)
+    ui:SetMenuInspectionStatus(string.format(
+        "Captured map state #%d. Keep the map open; Ctrl+Shift+F8 captures again. Copy the console log.", index))
+end, function()
+    ui:SetMenuInspectionStatus("Map inspection stopped. Click Inspect world map to start another session.")
+end, function()
+    return worldMap:GetDiagnostic()
+end)
 
 local ShortestPath = {}
 
@@ -1063,21 +1068,22 @@ local function drawBreadcrumbRoute(routeNodes, cursor, cursorExact, visualOption
     return drawn
 end
 
--- Clears only the path created by the public API. The map window's own route
--- remains under the control of its Clear Route action.
+-- Clears only the path created by the public API. The native-map route remains
+-- under the control of its Clear Route action.
 function ShortestPath.ClearPath()
     apiSearchGeneration = apiSearchGeneration + 1
     deactivateApiRoute("cleared")
 end
 
-Event.Logic.Subscribe("routefinder_build_ui", function()
-    if ui:Build() then
-        Event.Logic.Unsubscribe("routefinder_build_ui")
-    end
+Event.ContentLayerReady.Subscribe("routefinder_mount_content", function(event)
+    local contentPanel = event.component
+    ui:Mount(contentPanel)
 end)
+
 
 Event.Logic.Subscribe("routefinder_advance_route", function(logicEvent)
     ui:AdvanceLogicTick(logicEvent)
+    updateDestinationLifecycle()
     local characterChanged = updateCharacter()
     spellbookScanTick = spellbookScanTick + 1
     local spellsChanged = false
@@ -1109,12 +1115,17 @@ Event.ServerLogic.Subscribe("routefinder_update_route", function()
     local player = playerEntity()
     if not player then
         ui:ClearPlayerPosition()
+        DestinationHint.Clear()
         return
     end
     local physicalCoordinate, physicalMappingReady = sourceWorldCoordinate(
         player.coordGrid)
-    if not physicalMappingReady then return end
+    if not physicalMappingReady then
+        DestinationHint.Clear()
+        return
+    end
     ui:SetPlayerPosition(physicalCoordinate)
+    updateDestinationHint(player, physicalCoordinate)
     if apiHintRoute and #apiHintRoute > 0 then
         local apiDestination = apiHintRoute[#apiHintRoute]
         if physicalCoordinate.level == apiDestination.level
@@ -1150,7 +1161,6 @@ Event.ServerLogic.Subscribe("routefinder_update_route", function()
             math.abs(physicalCoordinate.x - destination.x),
             math.abs(physicalCoordinate.z - destination.z)
         ) <= DESTINATION_CLEAR_RADIUS then
-        ui:ClearPin()
         clearRoute()
         ui:ShowDestinationReached()
         return
@@ -1196,7 +1206,6 @@ Event.ServerLogic.Subscribe("routefinder_update_route", function()
         beginRouteSearch(false, "player is at least 10 tiles from the active route")
         return
     end
-    redrawMap()
     updateRouteStatus(physicalCoordinate)
 end)
 
@@ -1209,10 +1218,13 @@ Event.Draw.Subscribe("routefinder_draw_breadcrumbs", function(drawEvent)
 end)
 
 function PluginShutdown()
-    Event.Logic.Unsubscribe("routefinder_build_ui")
+    DestinationHint.Clear()
+    Event.ContentLayerReady.Unsubscribe("routefinder_mount_content")
     Event.Logic.Unsubscribe("routefinder_advance_route")
     Event.ServerLogic.Unsubscribe("routefinder_update_route")
     Event.Draw.Unsubscribe("routefinder_draw_breadcrumbs")
+    worldMap:Destroy()
+    menuInspector:Destroy()
     apiSearchJob = nil
     apiPathRoute = nil
     apiHintRoute = nil

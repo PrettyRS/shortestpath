@@ -52,4 +52,23 @@ expect(ok, false, "missing coordinate is rejected")
 expect(message, "coordGrid is required", "missing coordinate error is useful")
 
 Breadcrumb.Reset()
+local onDraw
+Event = { Draw = {
+    Subscribe = function(_, callback) onDraw = callback end,
+    Unsubscribe = function() onDraw = nil end,
+} }
+local removeFirst = Breadcrumb.Place(coordinate)
+local removeSecond = Breadcrumb.Place(coordinate)
+onDraw({ timeDeltaSecs = 1.0 })
+expect(#draws, 4, "both placed markers draw without BeginFrame")
+expect(draws[3].translation.y, 244, "placed markers bounce automatically")
+removeFirst()
+onDraw({ timeDeltaSecs = 1.0 })
+expect(#draws, 5, "removing one marker leaves the other at the same tile")
+expect(draws[5].translation.y, 224, "remaining marker finishes its bounce")
+removeSecond()
+expect(onDraw, nil, "last removal stops drawing")
+Breadcrumb.Place(coordinate)
+Breadcrumb.Reset()
+expect(onDraw, nil, "reset stops placed markers")
 print("breadcrumb tests passed")

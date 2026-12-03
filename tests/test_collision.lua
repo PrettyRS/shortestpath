@@ -65,18 +65,20 @@ local openNorthMask = Collision.NeighborMask(
 assert(lockedNorthMask ~= openNorthMask,
     "collision masks must be cached separately for runtime requirements")
 
-local function encodedPlane(nomove, object)
-    return { nomove or "", object or "" }
+local function encodedPlane(nomove, object, retained)
+    local plane = { nomove or "", object or "" }
+    if retained ~= nil then plane[3] = retained end
+    return plane
 end
 
-local function useSquare(plane, transports, transportOverrides)
+local function useSquare(plane, transports, transportOverrides, collisionOverrides)
     Collision._SetLoaderForTests(function(name)
         if name == "data/generated/map_transports" then return transports or {} end
         if name == "data/curated/physical_links" then
             return transportOverrides or {}
         end
         if name == "data/curated/collision" then
-            return { always = {}, conditional = {} }
+            return collisionOverrides or { always = {}, conditional = {} }
         end
         assert(name == "data/generated/collision/0")
         return { [0] = {
@@ -93,10 +95,11 @@ local directions = {
     { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 },
 }
 
-local function assertMaskMatches(x, z)
-    local mask = Collision.NeighborMask(x, z, 0)
+local function assertMaskMatches(x, z, options)
+    local mask = Collision.NeighborMask(x, z, 0, options)
     for index, direction in ipairs(directions) do
-        local expected = Collision.CanStep(x, z, x + direction[1], z + direction[2], 0)
+        local expected = Collision.CanStep(
+            x, z, x + direction[1], z + direction[2], 0, options)
         local actual = mask & (1 << (index - 1)) ~= 0
         assert(actual == expected, "batched neighbour collision must match CanStep")
     end
@@ -159,6 +162,77 @@ assertMaskMatches(1, 1)
 useSquare(encodedPlane())
 assert(Collision.CanStep(1, 1, 2, 2, 0), "open diagonal movement should be available")
 assertMaskMatches(1, 1)
+
+-- Retained runs are varint pairs (start - previousEnd, length).
+useSquare(encodedPlane("", "", ""))
+assert(Collision.HasMapSquare(1, 1), "an empty retained plane still has a mapsquare")
+assert(not Collision.CanStep(1, 1, 1, 2, 0),
+    "an empty retained plane must make every tile unavailable")
+assert(Collision.NeighborMask(1, 1, 0) == 0,
+    "an unavailable source must have no walking neighbours")
+assertMaskMatches(1, 1)
+
+-- [65, 67) and [129, 131) retain a walkable 2x2 square.
+useSquare(encodedPlane("", "", "QQI+Ag=="))
+assert(Collision.CanStep(1, 1, 1, 2, 0)
+    and Collision.CanStep(1, 1, 2, 1, 0)
+    and Collision.CanStep(1, 1, 2, 2, 0),
+    "retained open tiles must permit cardinal and diagonal movement")
+assert(not Collision.CanStep(1, 1, 1, 0, 0),
+    "an adjacent omitted tile must remain unavailable")
+assertMaskMatches(1, 1)
+assertMaskMatches(2, 2)
+
+-- A run can fill all 64 bits of a row, including its sign bit.
+useSquare(encodedPlane("", "", "AEA="))
+assert(Collision.CanStep(0, 62, 0, 63, 0)
+    and Collision.CanStep(0, 63, 0, 62, 0),
+    "a fully retained row must include its last tile")
+assert(not Collision.CanStep(0, 63, 1, 63, 0),
+    "a full row must not retain the adjacent row")
+assertMaskMatches(0, 63)
+
+-- [65, 67) and [130, 131) omit the eastern orthogonal corridor.
+useSquare(encodedPlane("", "", "QQI/AQ=="))
+assert(Collision.CanStep(1, 1, 1, 2, 0),
+    "a retained corridor must remain traversable beside a hole")
+assert(not Collision.CanStep(1, 1, 2, 1, 0)
+    and not Collision.CanStep(1, 1, 2, 2, 0),
+    "an omitted orthogonal tile must block both entry and diagonal escape")
+assertMaskMatches(1, 1)
+assertMaskMatches(1, 2)
+
+useSquare(encodedPlane("", "QghAAg==", "QQI+Ag=="))
+assert(not Collision.CanStep(1, 1, 2, 1, 0),
+    "retaining tiles must not discard their directional wall flags")
+assert(Collision.CanStep(1, 1, 1, 2, 0),
+    "unwalled retained tiles must remain walkable")
+assertMaskMatches(1, 1)
+
+local missingEdge = { 1, 1, 0, 2, 1, 0 }
+useSquare(encodedPlane("", "", "QQI/AQ=="), {
+    { 1, 1, 0, 2, 1, 0, "Door (actions = [\"Open\"]): Door" },
+})
+assert(not Collision.CanStep(1, 1, 2, 1, 0),
+    "an ordinary open door cannot reopen an omitted tile")
+assertMaskMatches(1, 1)
+
+useSquare(encodedPlane("", "", "QQI/AQ=="), {}, nil, {
+    always = { missingEdge }, conditional = {},
+})
+assert(not Collision.CanStep(1, 1, 2, 1, 0)
+    and not Collision.CanStep(2, 1, 1, 1, 0),
+    "a curated override cannot reopen an omitted source or target")
+assertMaskMatches(1, 1)
+
+useSquare(encodedPlane("", "", "QQI/AQ=="), {}, nil, {
+    always = {},
+    conditional = { { 1, 1, 0, 2, 1, 0,
+        requirement = "ghostsAhoyCompleted" } },
+})
+assert(not Collision.CanStep(1, 1, 2, 1, 0, ghostsAhoyComplete),
+    "a satisfied conditional override cannot reopen an omitted tile")
+assertMaskMatches(1, 1, ghostsAhoyComplete)
 
 Collision._SetLoaderForTests(function() error("missing") end)
 assert(not Collision.HasMapSquare(1, 1), "missing mapsquares must be reported")

@@ -60,8 +60,8 @@ FairyRings.destinations = {
         requiredQuest = "Ritual of the Mahjarrat" },
     { code = "DKR", name = "Edgeville", x = 3129, z = 3496, level = 0 },
     { code = "DKS", name = "Snowy Hunter area", x = 2744, z = 3719, level = 0 },
-    -- Amberfell is copied from 4446,3393 into this source-world zone. PrettyMap
-    -- pins and the collision data both use the source coordinate.
+    -- Amberfell is copied from 4446,3393 into this source-world zone.
+    -- Routing and collision data use the source coordinate.
     { code = "DLP", name = "Amberfell", x = 3742, z = 1601, level = 0,
         partialQuest = "Secrets of Amberfell" },
     { code = "DLQ", name = "Nardah", x = 3423, z = 3016, level = 0 },

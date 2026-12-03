@@ -1,0 +1,117 @@
+name: Update collision data
+
+on:
+  schedule:
+    # Mondays after the usual game update; GitHub schedules use UTC.
+    - cron: '17 18 * * 1'
+  workflow_dispatch:
+    inputs:
+      cache_id:
+        description: OpenRS2 cache ID (empty selects the latest complete live cache)
+        required: false
+        type: string
+      allow_removed_mapsquares:
+        description: Permit intentional removal of existing map squares
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: collision-data-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Check out the default branch
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Restore compatible cache exporter
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .cache/collision/bin
+          key: collision-exporter-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/refresh_collision.py', 'tools/rs3cache-current-configs.patch') }}
+
+      - name: Restore downloaded collision source
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .cache/collision/cache
+          key: collision-source-v1-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            collision-source-v1-${{ runner.os }}-
+
+      - name: Install Lua checks
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends lua5.4
+
+      - name: Refresh collision data
+        env:
+          CACHE_ID: ${{ inputs.cache_id }}
+          ALLOW_REMOVED: ${{ inputs.allow_removed_mapsquares }}
+        run: |
+          args=()
+          if [[ -n "$CACHE_ID" ]]; then
+            args+=(--cache-id "$CACHE_ID")
+          fi
+          if [[ "$ALLOW_REMOVED" == 'true' ]]; then
+            args+=(--allow-removed-mapsquares)
+          fi
+          python3 -B tools/refresh_collision.py "${args[@]}"
+
+      - name: Check collision importer and downloader
+        run: |
+          for test in test_collision_objects.py test_collision_reachability.py test_update_collision.py test_fetch_collision_cache.py test_refresh_collision.py; do
+            python3 -B -m unittest discover -s tests -p "$test"
+          done
+
+      - name: Check collision and routing behavior
+        run: |
+          for test in tests/test_collision.lua tests/test_pathfinder.lua tests/test_route_planner.lua tests/test_main.lua; do
+            lua5.4 "$test"
+          done
+          for shard in data/generated/collision/*.lua; do
+            luac5.4 -p "$shard"
+          done
+
+      - name: Open or update the collision-data pull request
+        id: pull-request
+        uses: peter-evans/create-pull-request@22a9089034f40e5a961c8808d113e2c98fb63676 # v7
+        with:
+          branch: automation/update-collision-data
+          delete-branch: true
+          add-paths: |
+            data/generated/collision/*.lua
+            data/generated/collision-reference.tar.xz
+          commit-message: Refresh RuneScape collision data
+          title: Refresh RuneScape collision data
+          body: |
+            Weekly collision-data refresh from the latest complete English live RuneScape cache in the OpenRS2 archive, or the manually selected cache ID.
+
+            - Downloads only terrain/location and object-config archives.
+            - Uses the pinned, patched rs3cache exporter.
+            - Preserves curated traversal overrides.
+            - Validates importer/downloader edge cases, routing behavior, and Lua syntax before opening this PR.
+            - Rejects coverage removals unless explicitly enabled for a manual run.
+
+            Source archive: https://archive.openrs2.org/caches
+
+      - name: Report pull request
+        if: steps.pull-request.outputs.pull-request-url != ''
+        env:
+          PR_URL: ${{ steps.pull-request.outputs.pull-request-url }}
+        run: |
+          printf 'Collision update PR: %s\n' "$PR_URL" >> "$GITHUB_STEP_SUMMARY"
