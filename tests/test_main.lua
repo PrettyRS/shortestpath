@@ -22,14 +22,25 @@ local destinationReachedCount = 0
 local calculationIndicatorActive = false
 local menuInspectionStatus
 local menuInspectionLogs = {}
+local poiTrackingLogs = {}
+local mapTreeReads = 0
+local mapViewportQueries = 0
 local mapViewport
+local selectorDiagnosticRequests = {}
 log = function(message)
     if message:find("[ShortestPath map inspect] ", 1, true) then
         menuInspectionLogs[#menuInspectionLogs + 1] = message
     end
+    if message:lower():find("poi", 1, true) then
+        poiTrackingLogs[#poiTrackingLogs + 1] = message
+    end
 end
 Mouse = { GetPosition = function() return nil end }
-local persistentValues = {}
+local persistentValues = {
+    mapDiagnosticLandmarks = false,
+    mapDiagnosticMenu = true,
+    mapDiagnosticTrace = "invalid",
+}
 PersistentDB = {
     GetBool = function(_, key) return persistentValues[key] end,
     SetBool = function(_, key, value)
@@ -231,7 +242,10 @@ ui = {
     },
     Interfaces = {
         GetComponent = function(_, componentID)
-            if componentID == id.Component.WORLDMAP_V2__GAME_WORLD then return mapViewport end
+            if componentID == id.Component.WORLDMAP_V2__GAME_WORLD then
+                mapViewportQueries = mapViewportQueries + 1
+                return mapViewport
+            end
             if componentID == id.Component.TOPLEVEL_V2_WINDOW_ABILITY_BOOK_MAGIC__ABILITIES_LAYER then
                 return {
                     IterateDynamicComponents = function(_, callback)
@@ -281,7 +295,13 @@ package.loaded["src/world_map"] = {
     new = function(onDestination)
         nativeMapSelect = onDestination
         return {
-            GetDiagnostic = function() return "fixture selector" end,
+            GetDiagnostic = function(_, includeStatus, includeTrace)
+                selectorDiagnosticRequests[#selectorDiagnosticRequests + 1] = { includeStatus, includeTrace }
+                local lines = {}
+                if includeStatus then lines[#lines + 1] = "fixture selector" end
+                if includeTrace then lines[#lines + 1] = "trace fixture" end
+                return table.concat(lines, "\n")
+            end,
             SetPath = function(_, coordinate, route, transitions, cursor)
                 mapDestination, mapRoute, mapTransitions, mapCursor = coordinate, route, transitions, cursor
             end,
@@ -295,6 +315,14 @@ package.loaded["src/world_map"] = {
 }
 
 local shortestPath = dofile("main.lua")
+assert(callbacks.getMapDiagnosticFilter("mapDiagnosticLandmarks") == false
+    and callbacks.getMapDiagnosticFilter("mapDiagnosticMenu") == true,
+    "stored diagnostic choices must override defaults, including an explicitly disabled landmark filter")
+assert(callbacks.getMapDiagnosticFilter("mapDiagnosticComponents") == false
+    and callbacks.getMapDiagnosticFilter("mapDiagnosticVariables") == false
+    and callbacks.getMapDiagnosticFilter("mapDiagnosticProjection") == false
+    and callbacks.getMapDiagnosticFilter("mapDiagnosticTrace") == false,
+    "missing or invalid diagnostic preferences must use quiet category defaults")
 
 local function selectDestination(target)
     assert(nativeMapSelect, "native selection must be available")
@@ -1028,11 +1056,267 @@ eventCallbacks.shortestpath_inspect_world_map_key({
 })
 assert(#menuInspectionLogs > 0 and menuInspectionStatus:find("Captured map state #1", 1, true),
     "the inspection shortcut should report the current settled map")
+do
+    local function capture()
+        menuInspectionLogs = {}
+        eventCallbacks.shortestpath_inspect_world_map_key({
+            gameKey = GameKey.F8, modifiers = 3, isRepeat = false,
+        })
+        return table.concat(menuInspectionLogs, "\n")
+    end
+    callbacks.onMapDiagnosticFilterChanged("mapDiagnosticLandmarks", true)
+    callbacks.onMapDiagnosticFilterChanged("mapDiagnosticMenu", false)
+    local output = capture()
+    assert(output:find("landmark-summary", 1, true)
+        and not output:find("selector ", 1, true)
+        and not output:find("target ", 1, true)
+        and not output:find("var ", 1, true)
+        and not output:find("entry[", 1, true)
+        and #selectorDiagnosticRequests == 0,
+        "landmark-only settings must produce a shareable dump without collecting unrelated selector sections")
+    callbacks.onMapDiagnosticFilterChanged("mapDiagnosticProjection", true)
+    output = capture()
+    local request = selectorDiagnosticRequests[#selectorDiagnosticRequests]
+    assert(output:find("selector fixture selector", 1, true)
+        and not output:find("trace fixture", 1, true)
+        and request[1] == true and request[2] == false,
+        "changing projection output while armed must enable only the requested selector section")
+    callbacks.onMapDiagnosticFilterChanged("mapDiagnosticProjection", false)
+    callbacks.onMapDiagnosticFilterChanged("mapDiagnosticTrace", true)
+    output = capture()
+    request = selectorDiagnosticRequests[#selectorDiagnosticRequests]
+    assert(output:find("selector trace fixture", 1, true)
+        and not output:find("fixture selector", 1, true)
+        and request[1] == false and request[2] == true,
+        "trace-only capture must not re-enable projection status")
+    for _, filter in ipairs(require("src/world_map_diagnostic_filters")) do
+        callbacks.onMapDiagnosticFilterChanged(filter.key, true)
+        assert(callbacks.getMapDiagnosticFilter(filter.key) == true and persistentValues[filter.key] == true,
+            "each diagnostic checkbox must persist its enabled state")
+        callbacks.onMapDiagnosticFilterChanged(filter.key, false)
+        assert(callbacks.getMapDiagnosticFilter(filter.key) == false and persistentValues[filter.key] == false,
+            "each diagnostic checkbox must persist its disabled state")
+    end
+    local requestsBeforeDisabledCapture = #selectorDiagnosticRequests
+    capture()
+    assert(#menuInspectionLogs == 2 and #selectorDiagnosticRequests == requestsBeforeDisabledCapture,
+        "disabling all sections must leave only capture markers and skip selector collection")
+    callbacks.onMapDiagnosticFilterChanged("mapDiagnosticProjection", true)
+end
 mapViewport.visibleGlobal = false
 eventCallbacks.shortestpath_inspect_world_map_lifecycle()
 assert(menuInspectionStatus:find("inspection stopped", 1, true))
 assert(collisionQueries == beforeInspection,
     "diagnostics must not change or recalculate the active destination")
+-- Definition lookup is immediate and independent of map geometry, snapshots and route selection.
+do
+    local definitions = {
+        [401] = { id = 401, configName = "GENERAL_STORE_ELEMENT", category = 8,
+            spriteID = 22360, spriteMouseOverID = -1, text = "General store", subjectText = "Shop",
+            isMultiMapElement = false },
+        [402] = { id = 402, configName = "OTHER_ELEMENT", category = 8,
+            spriteID = 22555, spriteMouseOverID = -1, text = "Other", subjectText = "Other" },
+        [88] = { id = 88, configName = "THIGUI_CRAFTINGSHOPICON", spriteID = -1, spriteMouseOverID = -1 },
+        [3402] = { id = 3402, configName = "THIGUI_CRAFTINGSHOPICON_RS3",
+            spriteID = 22384, spriteMouseOverID = -1 },
+        [90] = { id = 90, configName = "ANCIENT_RUNE_ICON", spriteID = 22384, spriteMouseOverID = -1 },
+        [3900] = { id = 3900, configName = "ANCIENT_RUNE_ICON_RS3",
+            spriteID = 20903, spriteMouseOverID = -1 },
+    }
+    local iterations, definitionLookups = 0, 0
+    config.MapElement = setmetatable({ FromID = function(elementID)
+        definitionLookups = definitionLookups + 1
+        return definitions[elementID]
+    end }, {
+        __pairs = function()
+            iterations = iterations + 1
+            return next, definitions, nil
+        end,
+    })
+    local mapReads, viewportReads = mapTreeReads, mapViewportQueries
+    local routeQueries, selectorRequests = collisionQueries, #selectorDiagnosticRequests
+    local logCount = #menuInspectionLogs
+    callbacks.onFindPOIDefinitions()
+    assert(iterations == 1 and mapTreeReads == mapReads and mapViewportQueries == viewportReads
+        and collisionQueries == routeQueries and #selectorDiagnosticRequests == selectorRequests,
+        "definition lookup must query configs once without opening or traversing map UI, snapshots or routes")
+    local output = table.concat(menuInspectionLogs, "\n")
+    assert(#menuInspectionLogs > logCount and output:find("poi-definition-match", 1, true)
+        and output:find("GENERAL_STORE", 1, true) and output:find("22360", 1, true)
+        and output:find("poi-definition-summary", 1, true)
+        and not output:find("22555", 1, true),
+        "known supplied sprite IDs must resolve their map-element definitions")
+    local baseIndex, rs3Index
+    for index = logCount + 1, #menuInspectionLogs do
+        local line = menuInspectionLogs[index]
+        if line:find("poi-definition-match element=88 ", 1, true) then
+            baseIndex = index
+            assert(line:find("sprite=-1 ", 1, true) and line:find("pair=88:3402", 1, true)
+                and line:find("variant=base", 1, true))
+        elseif line:find("poi-definition-match element=3402 ", 1, true) then
+            rs3Index = index
+            assert(line:find("sprite=22384 ", 1, true) and line:find("pair=88:3402", 1, true)
+                and line:find("variant=rs3", 1, true))
+        end
+    end
+    assert(baseIndex and rs3Index == baseIndex + 1
+        and output:find("matches=5 reported=5", 1, true)
+        and output:find("pairsFound=2 pairsReported=2 counterparts=1", 1, true),
+        "the main action must emit the old base beside its high-ID RS3 variant and count companion definitions")
+    assert(menuInspectionStatus:find("complete: 5 matching", 1, true)
+        and menuInspectionStatus:find("2 complete base/_RS3 pairs, 2 reported; 1 companion definitions", 1, true)
+        and menuInspectionStatus:find("coordinates are not exposed", 1, true),
+        "main must forward complete definition and pair counts and the coordinate limitation to settings status")
+    local lookupsAfterQuery = definitionLookups
+    eventCallbacks.shortestpath_inspect_world_map_lifecycle({ logicTick = 1520 })
+    eventCallbacks.shortestpath_inspect_world_map_key({
+        gameKey = GameKey.F8, modifiers = 3, isRepeat = false,
+    })
+    eventCallbacks.shortestpath_inspect_world_map_menu({ miniMenu = { entries = {}, entryCount = 0 } })
+    assert(iterations == 1 and definitionLookups == lookupsAfterQuery
+        and mapTreeReads == mapReads and mapViewportQueries == viewportReads,
+        "ordinary logic, menu and hotkey callbacks must not repeat definition or map UI queries")
+    definitions[401].spriteID = 22555
+    definitions[402].spriteMouseOverID = 22360
+    definitions[3402].spriteID = 22385
+    menuInspectionLogs = {}
+    callbacks.onFindPOIDefinitions()
+    output = table.concat(menuInspectionLogs, "\n")
+    local refreshedRS3
+    for _, line in ipairs(menuInspectionLogs) do
+        if line:find("poi-definition-match element=3402 ", 1, true) then refreshedRS3 = line end
+    end
+    assert(iterations == 2 and output:find("OTHER_ELEMENT", 1, true)
+        and output:find("GENERAL_STORE_ELEMENT", 1, true)
+        and output:find("selection=name:store", 1, true)
+        and refreshedRS3 and refreshedRS3:find("sprite=22385 ", 1, true)
+        and refreshedRS3:find("pair=88:3402", 1, true)
+        and menuInspectionStatus:find("complete: 6 matching", 1, true),
+        "a repeated explicit action must preserve named definitions and refresh paired artwork")
+    config.MapElement = nil
+end
+
+-- A direct native-sprite query must report unchanged supplied IDs by viewport scope.
+do
+    local mapSprite = {
+        interfaceID = 1421, staticID = 0, categoryID = 7, dynamicID = 10,
+        type = ui.ComponentType.SPRITE, xyGlobal = { x = 220, y = 170 },
+        width = 16, height = 16, visibleGlobal = true, spriteID = 22360,
+    }
+    local legendSprite = {
+        interfaceID = 1421, staticID = 0, categoryID = 7, dynamicID = 11,
+        type = ui.ComponentType.SPRITE, xyGlobal = { x = 3500, y = 170 },
+        width = 16, height = 16, visibleGlobal = true, spriteID = 22360,
+    }
+    local otherSprite = {
+        interfaceID = 1421, staticID = 0, categoryID = 7, dynamicID = 12,
+        type = ui.ComponentType.SPRITE, xyGlobal = { x = 310, y = 170 },
+        width = 16, height = 16, visibleGlobal = true, spriteID = 22555,
+    }
+    mapViewport.IterateDynamicComponents = function(_, visit)
+        mapTreeReads = mapTreeReads + 1
+        visit(mapSprite, false)
+        visit(legendSprite, false)
+        visit(otherSprite, false)
+    end
+    local function matchingOutput()
+        local lines = {}
+        for _, line in ipairs(menuInspectionLogs) do
+            if line:find("poi-sprite-", 1, true) then lines[#lines + 1] = line end
+        end
+        return table.concat(lines, "\n")
+    end
+    local routeQueries, selectorRequests = collisionQueries, #selectorDiagnosticRequests
+    local mapReads, oldLogCount = mapTreeReads, #menuInspectionLogs
+    callbacks.onFindPOISprites()
+    assert(menuInspectionStatus:lower():find("armed", 1, true)
+        and menuInspectionStatus:find("Ctrl+Shift+F8", 1, true),
+        "direct-query action must arm the shortcut without scanning")
+    assert(mapTreeReads == mapReads and #menuInspectionLogs == oldLogCount,
+        "arming while closed must not capture snapshots or traverse map components")
+    mapViewport.visibleGlobal = true
+    for tick = 1500, 1505 do
+        eventCallbacks.shortestpath_inspect_world_map_lifecycle({ logicTick = tick })
+    end
+    assert(mapTreeReads == mapReads and #menuInspectionLogs == oldLogCount,
+        "opening and settling the map must not trigger an automatic sprite query")
+    eventCallbacks.shortestpath_inspect_world_map_key({
+        gameKey = GameKey.F8, modifiers = 3, isRepeat = false,
+    })
+    local first = matchingOutput()
+    assert(mapTreeReads > mapReads and first:find("GENERAL_STORE", 1, true)
+        and first:find("22360", 1, true)
+        and first:find("xy=(220,170)", 1, true)
+        and first:find("xy=(3500,170)", 1, true)
+        and first:find("scope=map", 1, true)
+        and first:find("scope=outside-map", 1, true),
+        "one shortcut must report native ID, name and geometry separately in and outside the map")
+    assert(first:find("poi-sprite-summary", 1, true)
+        and first:find("mapMatches=1", 1, true)
+        and first:find("outsideMapMatches=1", 1, true)
+        and not first:find("22555", 1, true)
+        and not first:find("poi-change", 1, true),
+        "unchanged supplied sprites must match directly, without unrelated IDs or timed diffs")
+    assert(collisionQueries == routeQueries and #selectorDiagnosticRequests == selectorRequests,
+        "sprite queries must not route or collect filtered snapshot sections")
+    oldLogCount, mapReads = #menuInspectionLogs, mapTreeReads
+    for tick = 1506, 1510 do
+        eventCallbacks.shortestpath_inspect_world_map_lifecycle({ logicTick = tick })
+    end
+    eventCallbacks.shortestpath_inspect_world_map_menu({ miniMenu = { entries = {}, entryCount = 0 } })
+    assert(mapTreeReads == mapReads and #menuInspectionLogs == oldLogCount,
+        "armed direct mode must not poll the tree or dump context menus between shortcuts")
+    mapSprite.xyGlobal.x = 245
+    menuInspectionLogs = {}
+    eventCallbacks.shortestpath_inspect_world_map_key({
+        gameKey = GameKey.F8, modifiers = 3, isRepeat = false,
+    })
+    local second = matchingOutput()
+    assert(second:find("xy=(245,170)", 1, true)
+        and not second:find("xy=(220,170)", 1, true)
+        and second:find("mapMatches=1", 1, true)
+        and second:find("outsideMapMatches=1", 1, true),
+        "a repeated shortcut after panning must query current positions afresh")
+    assert(collisionQueries == routeQueries and #selectorDiagnosticRequests == selectorRequests,
+        "repeat queries must not affect route selection or ordinary snapshot diagnostics")
+    mapViewport.visibleGlobal = false
+    eventCallbacks.shortestpath_inspect_world_map_lifecycle({ logicTick = 1511 })
+    assert(menuInspectionStatus:lower():find("stopp", 1, true),
+        "closing a seen map must end direct-query mode")
+    mapReads = mapTreeReads
+    local viewportReads = mapViewportQueries
+    eventCallbacks.shortestpath_inspect_world_map_lifecycle({ logicTick = 1512 })
+    assert(mapTreeReads == mapReads and mapViewportQueries == viewportReads,
+        "closed direct mode must release viewport polling")
+    callbacks.onFindPOISprites()
+    callbacks.onInspectWorldMapMenu()
+    mapViewport.visibleGlobal = true
+    menuInspectionLogs = {}
+    eventCallbacks.shortestpath_inspect_world_map_lifecycle({ logicTick = 1513 })
+    eventCallbacks.shortestpath_inspect_world_map_key({
+        gameKey = GameKey.F8, modifiers = 3, isRepeat = false,
+    })
+    assert(not matchingOutput():find("poi-sprite-", 1, true)
+        and menuInspectionStatus:find("Captured map state", 1, true),
+        "switching to snapshot mode must cancel the direct sprite query")
+    mapViewport.visibleGlobal = false
+    eventCallbacks.shortestpath_inspect_world_map_lifecycle({ logicTick = 1514 })
+    callbacks.onFindPOISprites()
+    callbacks.onTrackFlashingPOIs()
+    mapViewport.visibleGlobal = true
+    eventCallbacks.shortestpath_inspect_world_map_lifecycle({ logicTick = 1515 })
+    menuInspectionLogs = {}
+    eventCallbacks.shortestpath_inspect_world_map_key({
+        gameKey = GameKey.F8, modifiers = 3, isRepeat = false,
+    })
+    assert(not matchingOutput():find("poi-sprite-", 1, true)
+        and menuInspectionStatus:lower():find("baseline captured", 1, true),
+        "switching to the timed probe must cancel direct mode and capture its own baseline")
+    mapViewport.visibleGlobal = false
+    eventCallbacks.shortestpath_inspect_world_map_lifecycle({ logicTick = 1516 })
+    mapViewport.IterateDynamicComponents = function() end
+    assert(collisionQueries == routeQueries, "diagnostic mode changes must leave the active route untouched")
+end
 
 local clearMenu = worldMapButtonMenu()
 assert(clearMenu.entries[3].fullText == "World Map"
@@ -1041,6 +1325,135 @@ assert(clearMenu.entries[3].fullText == "World Map"
 clearMenu.entries[2].callback(table.unpack(clearMenu.entries[2].args))
 assert(mapDestination == nil and mapRoute == nil and destinationArrow == nil,
     "clearing from the world-map button must remove both map visuals and the native arrow")
+
+-- Track a real inspector/engine session against a changing native component tree.
+do
+    local icon = {
+        interfaceID = 1421, staticID = 0, categoryID = 7, dynamicID = 1,
+        type = ui.ComponentType.SPRITE, xyGlobal = { x = 220, y = 170 },
+        width = 16, height = 16, visibleGlobal = true, spriteID = 400,
+    }
+    local hiddenIcon = {
+        interfaceID = 1421, staticID = 0, categoryID = 7, dynamicID = 3,
+        type = ui.ComponentType.SPRITE, xyGlobal = { x = 260, y = 170 },
+        width = 16, height = 16, visibleGlobal = false, spriteID = 500,
+    }
+    local hiddenBranch = {
+        interfaceID = 1421, staticID = 0, categoryID = 7, dynamicID = 2,
+        type = ui.ComponentType.LAYER, xyGlobal = { x = 200, y = 150 },
+        width = 100, height = 100, visibleGlobal = false,
+        IterateStaticComponents = function() end,
+        IterateDynamicComponents = function(_, visit)
+            mapTreeReads = mapTreeReads + 1
+            visit(hiddenIcon, false)
+        end,
+    }
+    mapViewport.IterateDynamicComponents = function(_, visit)
+        mapTreeReads = mapTreeReads + 1
+        visit(icon, false)
+        visit(hiddenBranch, false)
+    end
+    local function normalCaptureCount()
+        local count = 0
+        for _, line in ipairs(menuInspectionLogs) do
+            if line:find("BEGIN capture=", 1, true) then count = count + 1 end
+        end
+        return count
+    end
+    local snapshots = normalCaptureCount()
+    local beforeTrackingQueries = collisionQueries
+    local beforeSelectorRequests = #selectorDiagnosticRequests
+    local beforeTrackingReads, beforeBaselineLogs = mapTreeReads, #poiTrackingLogs
+    callbacks.onTrackFlashingPOIs()
+    assert(menuInspectionStatus:lower():find("armed", 1, true)
+        and menuInspectionStatus:lower():find("baseline", 1, true)
+        and menuInspectionStatus:find("Ctrl+Shift+F8", 1, true),
+        "arming while the map is closed must explain the manual baseline shortcut")
+    assert(mapTreeReads == beforeTrackingReads and collisionQueries == beforeTrackingQueries,
+        "arming the tracker must not inspect map components or plan a route")
+    mapViewport.visibleGlobal = true
+    for tick = 2000, 2010 do
+        eventCallbacks.shortestpath_inspect_world_map_lifecycle({ logicTick = tick })
+    end
+    assert(mapTreeReads == beforeTrackingReads and #poiTrackingLogs == beforeBaselineLogs,
+        "opening and settling the map must not traverse its tree or capture a baseline")
+    assert(normalCaptureCount() == snapshots and collisionQueries == beforeTrackingQueries,
+        "waiting for the first shortcut must not capture snapshots or alter routing")
+    eventCallbacks.shortestpath_inspect_world_map_key({
+        gameKey = GameKey.F8, modifiers = 3, isRepeat = false,
+    })
+    assert(mapTreeReads > beforeTrackingReads and #poiTrackingLogs > beforeBaselineLogs
+        and poiTrackingLogs[#poiTrackingLogs]:find("poi-baseline", 1, true)
+        and menuInspectionStatus:lower():find("baseline captured", 1, true),
+        "the first shortcut must capture the settled map as the baseline")
+    local baselineLogs = #poiTrackingLogs
+    icon.xyGlobal.x, icon.spriteID = 245, 401
+    hiddenBranch.visibleGlobal, hiddenIcon.visibleGlobal = true, true
+    for tick = 2011, 2020 do
+        eventCallbacks.shortestpath_inspect_world_map_lifecycle({ logicTick = tick })
+    end
+    assert(#poiTrackingLogs == baselineLogs and normalCaptureCount() == snapshots,
+        "sampling must not dump component snapshots or periodic changes")
+    eventCallbacks.shortestpath_inspect_world_map_menu({ miniMenu = { entries = {}, entryCount = 0 } })
+    assert(normalCaptureCount() == snapshots, "one-shot menu captures must stay suppressed during tracking")
+    eventCallbacks.shortestpath_inspect_world_map_key({
+        gameKey = GameKey.F8, modifiers = 3, isRepeat = false,
+    })
+    local result = table.concat(poiTrackingLogs, "\n"):lower()
+    assert(#poiTrackingLogs > baselineLogs and result:find("sprite", 1, true),
+        "the second shortcut must finish and emit actual component changes")
+    assert(normalCaptureCount() == snapshots and #selectorDiagnosticRequests == beforeSelectorRequests,
+        "tracking must bypass the one-shot captures and snapshot-filter diagnostics")
+    assert(menuInspectionStatus:lower():find("finish", 1, true),
+        "finishing a probe must update the visible diagnostic status")
+    local readsAfterFinish, queriesAfterFinish = mapTreeReads, mapViewportQueries
+    for tick = 2021, 2025 do
+        eventCallbacks.shortestpath_inspect_world_map_lifecycle({ logicTick = tick })
+    end
+    assert(mapTreeReads == readsAfterFinish and mapViewportQueries == queriesAfterFinish,
+        "finished probes must release the engine and stop polling the native map tree")
+
+    callbacks.onTrackFlashingPOIs()
+    eventCallbacks.shortestpath_inspect_world_map_lifecycle({ logicTick = 3000 })
+    readsAfterFinish = mapTreeReads
+    mapViewport.visibleGlobal = false
+    eventCallbacks.shortestpath_inspect_world_map_lifecycle({ logicTick = 3001 })
+    assert(menuInspectionStatus:lower():find("map-closed", 1, true),
+        "closing the map after it was seen must stop even an unstarted probe")
+    assert(mapTreeReads == readsAfterFinish, "closing before the baseline must not traverse the map")
+    queriesAfterFinish = mapViewportQueries
+    eventCallbacks.shortestpath_inspect_world_map_lifecycle({ logicTick = 3002 })
+    assert(mapTreeReads == readsAfterFinish and mapViewportQueries == queriesAfterFinish,
+        "closing the map must not leave the tracker polling")
+
+    mapViewport.visibleGlobal = true
+    callbacks.onTrackFlashingPOIs()
+    eventCallbacks.shortestpath_inspect_world_map_lifecycle({ logicTick = 4000 })
+    local readsBeforeRestart = mapTreeReads
+    eventCallbacks.shortestpath_inspect_world_map_key({
+        gameKey = GameKey.F8, modifiers = 3, isRepeat = false,
+    })
+    assert(mapTreeReads > readsBeforeRestart, "the first shortcut must capture a baseline before restart")
+    readsBeforeRestart = mapTreeReads
+    callbacks.onTrackFlashingPOIs()
+    eventCallbacks.shortestpath_inspect_world_map_lifecycle({ logicTick = 4001 })
+    assert(mapTreeReads == readsBeforeRestart
+        and menuInspectionStatus:lower():find("armed", 1, true),
+        "restarting a probe must wait for another explicit baseline")
+    eventCallbacks.shortestpath_inspect_world_map_key({
+        gameKey = GameKey.F8, modifiers = 3, isRepeat = false,
+    })
+    assert(mapTreeReads > readsBeforeRestart, "the first shortcut after restart must take a fresh baseline")
+    mapViewport.visibleGlobal = false
+    eventCallbacks.shortestpath_inspect_world_map_lifecycle({ logicTick = 4002 })
+    readsAfterFinish, queriesAfterFinish = mapTreeReads, mapViewportQueries
+    eventCallbacks.shortestpath_inspect_world_map_lifecycle({ logicTick = 4003 })
+    assert(mapTreeReads == readsAfterFinish and mapViewportQueries == queriesAfterFinish,
+        "closing after a baseline must stop sampling without further polling")
+    assert(collisionQueries == beforeTrackingQueries and normalCaptureCount() == snapshots,
+        "tracking, closing, and restarting must not change routing or start normal captures")
+end
+
 selectDestination(coordinate(109, 100, 0))
 finishNativeSearch()
 
@@ -1405,7 +1818,30 @@ do
     shortestPath.Events.RouteCleared.Unsubscribe(cleared)
 end
 
+mapViewport.visibleGlobal = true
+callbacks.onTrackFlashingPOIs()
+local readsBeforeShutdown = mapTreeReads
+eventCallbacks.shortestpath_inspect_world_map_lifecycle({ logicTick = 5000 })
+assert(mapTreeReads == readsBeforeShutdown, "an armed probe must not inspect the map before its first shortcut")
+eventCallbacks.shortestpath_inspect_world_map_key({
+    gameKey = GameKey.F8, modifiers = 3, isRepeat = false,
+})
+assert(mapTreeReads > readsBeforeShutdown, "the shortcut must capture a baseline before shutdown")
+callbacks.onFindPOISprites()
+assert(menuInspectionStatus:lower():find("armed", 1, true),
+    "switching from a timed probe must arm direct mode without retaining sampling")
+local readsBeforeDirectShutdown = mapTreeReads
+eventCallbacks.shortestpath_inspect_world_map_key({
+    gameKey = GameKey.F8, modifiers = 3, isRepeat = false,
+})
+assert(mapTreeReads > readsBeforeDirectShutdown,
+    "the direct shortcut must make a fresh native query after switching modes")
+local statusBeforeShutdown, logsBeforeShutdown = menuInspectionStatus, #poiTrackingLogs
+
 PluginShutdown()
+assert(menuInspectionStatus == statusBeforeShutdown and #poiTrackingLogs == logsBeforeShutdown,
+    "shutdown must discard a sampling probe without reporting another status or probe dump")
+mapViewport.visibleGlobal = false
 assert(destinationArrow == nil, "shutdown must remove the destination hint arrow")
 assert(mapDestination == nil and mapRoute == nil, "shutdown must remove the map marker and route")
 assert(nativeMapDestroyed and nativeMapSelect == nil,
@@ -1422,5 +1858,13 @@ assert(eventCallbacks.shortestpath_inspect_world_map_menu == nil
         and eventCallbacks.shortestpath_inspect_world_map_key == nil
         and eventCallbacks.shortestpath_inspect_world_map_lifecycle == nil,
     "shutdown must unsubscribe map inspection inputs and lifecycle tracking")
+
+dofile("main.lua")
+assert(callbacks.getMapDiagnosticFilter("mapDiagnosticLandmarks") == false
+    and callbacks.getMapDiagnosticFilter("mapDiagnosticProjection") == true
+    and callbacks.getMapDiagnosticFilter("mapDiagnosticTrace") == false
+    and callbacks.getMapDiagnosticFilter("mapDiagnosticMenu") == false,
+    "plugin reload must restore enabled and disabled console filters from persistent settings")
+PluginShutdown()
 
 print("main lifecycle tests passed")

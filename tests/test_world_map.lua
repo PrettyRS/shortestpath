@@ -44,11 +44,38 @@ id = { Component = {
 local hoverHook, repeatHook, leaveHook = 1, 2, 3
 local clickHook, holdHook, releaseHook, wheelHook = 4, 5, 6, 7
 local activeInterface
-local freshWrappers, iteratorReportsVisibility = false, true
-local function proxy(object)
+local iteratorReportsVisibility = true
+local function proxy(object, owner)
     if not object then return nil end
-    return setmetatable({}, { __index = object, __newindex = object })
+    owner = owner or activeInterface
+    local function live()
+        if activeInterface ~= owner then
+            error("unloaded or replaced native wrapper accessed")
+        end
+    end
+    return setmetatable({}, {
+        __index = function(_, key)
+            live()
+            if key == "GetComponent" and object == owner then
+                return function(_, staticID) return proxy(object:GetComponent(staticID), owner) end
+            end
+            if key == "GetChild" and object.GetChild then
+                return function(_, categoryID, dynamicID)
+                    return proxy(object:GetChild(categoryID, dynamicID), owner)
+                end
+            end
+            return object[key]
+        end,
+        __newindex = function(_, key, value)
+            live()
+            object[key] = value
+        end,
+    })
 end
+local deadComponent = setmetatable({}, {
+    __index = function() error("queued native component was already destroyed") end,
+    __newindex = function() error("queued native component was already destroyed") end,
+})
 ui = {
     Hook = {
         ONMOUSEOVER = hoverHook, ONMOUSEREPEAT = repeatHook, ONMOUSELEAVE = leaveHook,
@@ -59,17 +86,11 @@ ui = {
         GetComponent = function(_, combinedID)
             assert(combinedID == canvasID)
             local canvas = activeInterface and activeInterface.canvas
-            return freshWrappers and proxy(canvas) or canvas
+            return proxy(canvas)
         end,
         GetInterface = function(_, interfaceID)
             if interfaceID == 1422 then
-                if freshWrappers and activeInterface then
-                    local native = activeInterface
-                    return { GetComponent = function(_, staticID)
-                        return proxy(native:GetComponent(staticID))
-                    end }
-                end
-                return activeInterface
+                return proxy(activeInterface)
             end
         end,
     },
@@ -198,8 +219,7 @@ local function hoverAt(x, y, scaleX, scaleY, hook)
     mouse = { x = x * (scaleX or 1), y = y * (scaleY or 1) }
     viewport.isMouseOver = true
     local callback = assert(viewport.hooks[hook or repeatHook]).callback
-    assert(callback(freshWrappers and proxy(viewport) or viewport,
-        x - viewport.xyGlobal.x, y - viewport.xyGlobal.y) == true,
+    assert(callback(deadComponent, x - viewport.xyGlobal.x, y - viewport.xyGlobal.y) == true,
         "native mouse hooks must preserve other listeners")
 end
 
@@ -214,6 +234,21 @@ local function expectTarget(x, y, expectedX, expectedZ, scaleX, scaleY, hook)
     assert(#selected == priorSelections, "building a menu must not set the route")
     return entry
 end
+local function queuedInput(sourceViewport, sourceCanvas)
+    local beforePan, beforeZoom, beforeHover = plugin.panEvents, plugin.zoomEvents, plugin.hoverEvents
+    for _, hook in ipairs({ hoverHook, repeatHook, leaveHook, clickHook, holdHook, releaseHook }) do
+        local event = assert(sourceViewport.hooks[hook]).callback
+        assert(event(deadComponent, 1267, 500) == true)
+    end
+    for _, hook in ipairs({ clickHook, holdHook, releaseHook, wheelHook }) do
+        local event = assert(sourceCanvas.hooks[hook]).callback
+        assert(event(deadComponent, 1492, 500) == true)
+    end
+    assert(plugin.panEvents == beforePan and plugin.zoomEvents == beforeZoom
+        and plugin.hoverEvents == beforeHover,
+        "queued input from an unavailable native map must not affect route selection")
+end
+
 
 local first = expectTarget(1722, 736, 3200, 3400, 1, 1, hoverHook)
 assert(first.args[2].level == 0)
@@ -250,7 +285,6 @@ expectTarget(1537, 532, 3250, 3400)
 var.VarClient.WORLDMAP_ZOOM.value = 75
 sprite.xyGlobal.x = 1442
 expectTarget(1498, 532, 3210, 3400, 1.5, 2.25)
-freshWrappers = true
 Event.Logic.Fire()
 local wrapped = expectTarget(1498, 532, 3210, 3400, 1.5, 2.25)
 Event.Logic.Fire()
@@ -353,7 +387,7 @@ local oldPinX, oldPinY = sprite.xyGlobal.x, sprite.xyGlobal.y
 local function gesture(hook, x, y, target)
     target = target or interface.canvas
     mouse = { x = x * (plugin.scaleX or 1), y = y * (plugin.scaleY or 1) }
-    assert(target.hooks[hook].callback(target, x - target.xyGlobal.x, y - target.xyGlobal.y) == true,
+    assert(target.hooks[hook].callback(deadComponent, x - target.xyGlobal.x, y - target.xyGlobal.y) == true,
         "map gesture observers must preserve native input handling")
 end
 
@@ -394,6 +428,39 @@ for line in plugin:GetDiagnostic():gmatch("[^\n]+") do
 end
 assert(anchorMeasurement and anchorMeasurement:find("errorUI=(6.000,6.000)", 1, true),
     "recalibration must preserve the residual from before the native anchor overwrote the estimate")
+local fullDiagnostic = plugin:GetDiagnostic()
+local statusOnly = plugin:GetDiagnostic(true, false)
+local traceOnly = plugin:GetDiagnostic(false, true)
+local countersOnly = plugin:GetDiagnostic(false, false)
+assert(fullDiagnostic:find("reason=", 1, true)
+    and fullDiagnostic:find("phase=hold", 1, true)
+    and fullDiagnostic:find("phase=anchor", 1, true),
+    "default diagnostics must preserve status and the recorded gesture trace")
+assert(statusOnly:find("projection=", 1, true) and statusOnly:find("reason=", 1, true)
+    and not statusOnly:find("trace phase=", 1, true)
+    and not statusOnly:find("\n", 1, true),
+    "status-only diagnostics must not format recorded trace samples")
+assert(traceOnly:find("phase=hold", 1, true)
+    and traceOnly:find("phase=anchor", 1, true)
+    and not traceOnly:find("menuEvents=", 1, true)
+    and not traceOnly:find("projection=", 1, true)
+    and not traceOnly:find("reason=", 1, true),
+    "trace-only diagnostics must contain recorded measurements without status")
+assert(countersOnly == "",
+    "disabling status and trace must yield no selector diagnostic output")
+local originalGetInterface, originalTrace, originalTraceCount = ui.Interfaces.GetInterface,
+    plugin.trace, plugin.traceCount
+ui.Interfaces.GetInterface = function() error("disabled status must not query the native map") end
+plugin.trace = setmetatable({}, {
+    __index = function() error("disabled trace must not read recorded samples") end,
+})
+plugin.traceCount = 1
+assert(plugin:GetDiagnostic(false, false) == "",
+    "all disabled diagnostics must skip both native status and trace access")
+ui.Interfaces.GetInterface = originalGetInterface
+assert(plugin:GetDiagnostic(true, false) == statusOnly,
+    "status-only diagnostics must skip even malformed recorded samples")
+plugin.trace, plugin.traceCount = originalTrace, originalTraceCount
 sprite.xyGlobal.x, sprite.xyGlobal.y = oldPinX, oldPinY
 expectTarget(1492, 532, 3210, 3400)
 assert(interface.canvas.hooks[wheelHook].callback(interface.canvas, -1) == true)
@@ -621,13 +688,20 @@ label.content = "RuneScape Surface"
 label.type = ui.ComponentType.SPRITE
 assert(request(1).entryCount == 1, "only the observed label layout is supported")
 label.type = ui.ComponentType.LABEL
-viewport.width = 0
 Event.Logic.Fire()
-assert(request(1).entryCount == 1 and not viewport.hooks[hoverHook])
+local beforeHiddenRemovals, beforeHiddenCanvasRemovals = viewport.removals, interface.canvas.removals
+viewport.width = 0
+queuedInput(viewport, interface.canvas)
+Event.Logic.Fire()
+assert(request(1).entryCount == 1, "a zero-size viewport cannot offer an action")
 viewport.width = 3215
 viewport.visibleGlobal = false
+queuedInput(viewport, interface.canvas)
 Event.Logic.Fire()
 assert(request(1).entryCount == 1, "a hidden viewport cannot offer a route action")
+assert(viewport.removals == beforeHiddenRemovals
+    and interface.canvas.removals == beforeHiddenCanvasRemovals,
+    "closing a hidden native tree must not mutate its hooks")
 viewport.visibleGlobal = true
 Event.Logic.Fire()
 assert(request(1).entryCount == 1, "reopened viewport needs a new hover calibration")
@@ -639,9 +713,11 @@ assert(plugin:GetDiagnostic():find("no native hover calibration", 1, true))
 expectTarget(1492, 532, 3210, 3400, 1.25, 1.5)
 
 local previousViewport = viewport
+local previousCanvas = activeInterface.canvas
 local previousRemovals = previousViewport.removals
 local pendingAtClose = expectTarget(1492, 532, 3210, 3400)
 activeInterface = nil
+queuedInput(previousViewport, previousCanvas)
 Event.Logic.Fire()
 assert(request(1).entryCount == 1, "an unloaded map cannot keep its destination menu")
 selectEntry(pendingAtClose)
@@ -654,15 +730,36 @@ expectTarget(1722, 736, 3200, 3400)
 assert(viewport.hooks[hoverHook] and previousViewport.hooks[hoverHook])
 local beforeReplacement = expectTarget(1722, 736, 3200, 3400)
 local replacedViewport = viewport
+local replacedCanvas = activeInterface.canvas
 local replacedRemovals = viewport.removals
+local replacedCanvasRemovals = replacedCanvas.removals
 activeInterface, viewport, sprite, tooltip, label = makeMap(1436, 507)
 Event.Logic.Fire()
+queuedInput(replacedViewport, replacedCanvas)
 assert(replacedViewport.removals == replacedRemovals, "replacement must not unsubscribe an unloaded native tree")
+assert(replacedCanvas.removals == replacedCanvasRemovals,
+    "rebuilding the native map must not mutate the old canvas hooks")
 assert(request(1).entryCount == 1, "a rebuilt map must be hovered before adding an action")
 selectEntry(beforeReplacement)
 assert(#selected == 2 and selected[2].x == 3200 and selected[2].z == 3400,
     "a frozen Surface tile remains meaningful across native wrapper and tree rebuilds")
 expectTarget(1492, 532, 3210, 3400)
+viewport.type = ui.ComponentType.SPRITE
+queuedInput(viewport, activeInterface.canvas)
+Event.Logic.Fire()
+assert(request(1).entryCount == 1, "a rebuilt map's non-layer viewport cannot accept input")
+viewport.type = ui.ComponentType.LAYER
+Event.Logic.Fire()
+expectTarget(1492, 532, 3210, 3400)
+local liveCanvas = activeInterface.canvas
+local staleCanvasClick = assert(liveCanvas.hooks[clickHook]).callback
+liveCanvas.type = ui.ComponentType.SPRITE
+assert(staleCanvasClick(deadComponent, 1492, 500) == true)
+assert(plugin.panX == nil, "a replaced game-canvas type cannot start a map gesture")
+liveCanvas.type = ui.ComponentType.LAYER
+Event.Logic.Fire()
+expectTarget(1492, 532, 3210, 3400)
+
 
 for cycle = 1, 2 do
     local before = #selected
@@ -687,7 +784,7 @@ do
     local route = {}
     for x = 3200, 3210 do route[#route + 1] = { x = x, z = 3400, level = 0 } end
     plugin:SetPath(destination, route, nil, 1)
-    local overlayCanvas = assert(plugin.overlay.canvas)
+    local overlayCanvas = assert(viewport:GetChild(plugin.overlay.categoryID, plugin.overlay.dynamicID))
     local marker = overlayCanvas.items[#overlayCanvas.items]
     assert(marker.kind == "sprite" and marker.spriteID == 21039
         and math.abs(viewport.xyGlobal.x + marker.x + marker.width / 2 - plugin.pinX - 30) <= 0.5,
@@ -709,10 +806,23 @@ do
     assert(overlayCanvas.destroyed, "closing the map must remove its owned canvas")
     viewport.visibleGlobal = true
     Event.Logic.Fire()
-    assert(plugin.overlay.canvas ~= overlayCanvas and not plugin.overlay.canvas.hidden,
+    local reopenedCanvas = assert(viewport:GetChild(plugin.overlay.categoryID, plugin.overlay.dynamicID))
+    assert(reopenedCanvas ~= overlayCanvas and not reopenedCanvas.hidden,
         "reopening the map must reconstruct the active route and destination sprite")
+    local reusedCategory, reusedDynamic = plugin.overlay.categoryID, plugin.overlay.dynamicID
+    local reusedKey = reusedCategory .. ":" .. reusedDynamic
+    local foreign = component({ type = ui.ComponentType.SPRITE })
+    viewport.widgets[reusedKey] = foreign
+    Event.Logic.Fire()
+    local reconstructedCanvas = assert(viewport:GetChild(plugin.overlay.categoryID, plugin.overlay.dynamicID))
+    assert(viewport.widgets[reusedKey] == foreign and reconstructedCanvas ~= reopenedCanvas
+        and reconstructedCanvas.items[#reconstructedCanvas.items].spriteID == 21039,
+        "a reused native child ID must not replace the live route or destroy a foreign sprite")
+    expectTarget(1492, 532, 3210, 3400)
+    local categoryID, dynamicID = plugin.overlay.categoryID, plugin.overlay.dynamicID
     plugin:SetPath(nil)
-    assert(plugin.overlay.canvas == nil, "clearing the route must remove the map drawables immediately")
+    assert(reconstructedCanvas.destroyed and not viewport:GetChild(categoryID, dynamicID),
+        "clearing the route must remove the map drawables immediately")
     plugin:SetPath(destination, route, nil, 1)
 end
 
@@ -739,7 +849,7 @@ do
         assert(selected[#selected].x == case[5] and selected[#selected].z == case[6],
             "the destination callback must receive source coordinates")
         plugin:SetPath(entry.args[2])
-        local canvas = plugin.overlay.canvas
+        local canvas = assert(viewport:GetChild(plugin.overlay.categoryID, plugin.overlay.dynamicID))
         local marker = canvas.items[#canvas.items]
         assert(marker.kind == "sprite"
             and math.abs(viewport.xyGlobal.x + marker.x + marker.width / 2 - x) <= 0.5
@@ -752,6 +862,23 @@ do
     Event.Logic.Fire()
 end
 
+local oldViewport, oldRouteCanvas = viewport,
+    assert(viewport:GetChild(plugin.overlay.categoryID, plugin.overlay.dynamicID))
+local oldViewportRemovals = viewport.removals
+activeInterface, viewport, sprite, tooltip, label = makeMap(1436, 507)
+Event.Logic.Fire()
+local liveRouteCanvas = assert(viewport:GetChild(plugin.overlay.categoryID, plugin.overlay.dynamicID))
+assert(liveRouteCanvas ~= oldRouteCanvas and oldViewport.removals == oldViewportRemovals
+    and liveRouteCanvas.items[#liveRouteCanvas.items].spriteID == 21039,
+    "replacing a map with a visible route must draw the selected destination on the new native tree")
+local replacementEntry = expectTarget(1492, 532, 3210, 3400)
+selectEntry(replacementEntry)
+assert(selected[#selected] == replacementEntry.args[2],
+    "the rebuilt map must still allow selecting a destination")
+
+local staleHover = assert(viewport.hooks[repeatHook]).callback
+local staleClick = assert(activeInterface.canvas.hooks[clickHook]).callback
+local staleWheel = assert(activeInterface.canvas.hooks[wheelHook]).callback
 viewport.hooks = {} -- The client can also clear hooks immediately before shutdown.
 local beforeDestroy = viewport.removals
 local canvasBeforeDestroy = activeInterface.canvas.removals
@@ -767,6 +894,12 @@ assert(not next(viewport.hooks))
 assert(not next(Event.Logic.listeners) and not next(Event.MiniMenuReady.listeners)
     and not next(Event.WindowSizeChanged.listeners) and not next(Event.WindowFocusChanged.listeners),
     "destroy removes only its event subscriptions")
+local selectedBeforeShutdownInput = #selected
+assert(staleHover(deadComponent, 1267, 500) == true
+    and staleClick(deadComponent, 1492, 500) == true
+    and staleWheel(deadComponent, -1) == true
+    and #selected == selectedBeforeShutdownInput,
+    "queued input after shutdown must leave the selected route untouched")
 assert(request(1).entryCount == 1)
 plugin:Destroy()
 staleLogic()

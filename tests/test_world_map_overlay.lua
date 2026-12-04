@@ -14,7 +14,7 @@ local function draw(units, centreX, centreY)
     units, centreX, centreY = units or 4, centreX or 48, centreY or 48
     overlay:Draw(viewport, destination.x - (viewport.xyGlobal.x + centreX) / units,
         destination.z + (viewport.xyGlobal.y + centreY) / units, units)
-    return overlay.canvas
+    return overlay.categoryID and viewport:GetChild(overlay.categoryID, overlay.dynamicID)
 end
 local function marker(canvas)
     for _, item in ipairs(canvas.items) do if item.kind == "sprite" then return item end end
@@ -30,6 +30,7 @@ assert(canvas.items[1].kind == "triangle" and canvas.items[#canvas.items] == ico
     "the walking route must render beneath the destination sprite")
 assert(canvas.enabled == false and canvas.clickthrough == true and viewport.enabled,
     "the decorative overlay must not intercept native map input")
+assert(rawget(overlay, "canvas") == nil, "the overlay must not retain a native canvas wrapper")
 local initialClears, initialRuns = canvas.clears, overlay.runs
 assert(not overlay:SetPath(destination, route, nil, 1))
 assert(draw() == canvas and canvas.clears == initialClears and #state.created == 1,
@@ -66,6 +67,49 @@ viewport.widgets = {} -- Native tree rebuild invalidates the former dynamic chil
 canvas = draw()
 assert(canvas ~= old and not old.destroyed and marker(canvas),
     "a native rebuild must recreate our canvas without destroying a stale native handle")
+local reusedKey = overlay.categoryID .. ":" .. overlay.dynamicID
+local foreign = { type = "sprite", hidden = false, Destroy = function() error("foreign component destroyed") end }
+viewport.widgets[reusedKey] = foreign
+overlay:Hide(viewport)
+assert(not foreign.hidden, "hiding must not mutate a reused non-canvas child")
+overlay:Detach(viewport)
+assert(viewport.widgets[reusedKey] == foreign and not foreign.hidden and overlay.route == route,
+    "detaching must not destroy a reused non-canvas child or lose the route")
+canvas = draw()
+assert(canvas ~= foreign and viewport.widgets[reusedKey] == foreign and marker(canvas),
+    "drawing must create a new owned canvas when the previous ID is reused by another type")
+local replacedKey = overlay.categoryID .. ":" .. overlay.dynamicID
+viewport.widgets[replacedKey] = { type = "label", Destroy = function() error("foreign component destroyed") end }
+local replaced = viewport.widgets[replacedKey]
+canvas = draw()
+assert(canvas ~= replaced and viewport.widgets[replacedKey] == replaced and marker(canvas),
+    "drawing must not call Canvas methods on a reused child of another type")
+overlay:Detach(viewport)
+assert(canvas.destroyed and viewport.widgets[reusedKey] == foreign and overlay.destination == destination,
+    "detaching must release only the owned canvas and retain the selected route")
+canvas = draw()
+assert(marker(canvas), "drawing after detaching must preserve the selected route")
+local orphan = canvas
+overlay:Detach(nil)
+assert(not orphan.destroyed and not overlay.categoryID and overlay.route == route,
+    "detaching an unloaded parent must forget the child without dereferencing or losing the route")
+viewport.widgets = {}
+canvas = draw()
+assert(canvas ~= orphan and marker(canvas), "reopening the map must recreate its selected route")
+local previousParentCanvas = canvas
+local replacementViewport = Fixture.Parent({
+    xyGlobal = viewport.xyGlobal, width = viewport.width, height = viewport.height, enabled = true,
+})
+overlay:Draw(replacementViewport, destination.x - (replacementViewport.xyGlobal.x + 48) / 4,
+    destination.z + (replacementViewport.xyGlobal.y + 48) / 4, 4)
+local replacementCanvas = replacementViewport:GetChild(overlay.categoryID, overlay.dynamicID)
+assert(replacementCanvas ~= previousParentCanvas and marker(replacementCanvas) and overlay.route == route,
+    "drawing on a replacement parent must not drop the selected route")
+overlay:Detach(replacementViewport)
+assert(replacementCanvas.destroyed and not previousParentCanvas.destroyed,
+    "detaching from the replacement parent must not touch the previous parent")
+canvas = draw()
+assert(marker(canvas), "the original viewport must still be able to draw its selected route")
 overlay:SetPath({ x = 1012, z = 1988, level = 1 }, nil)
 canvas = draw()
 assert(not marker(canvas), "the Surface overlay must not plot an upper-floor destination on level zero")
@@ -83,13 +127,73 @@ do
     local havenRoute = { { x = 3460, z = 1519, level = 0 }, { x = 3461, z = 1519, level = 0 } }
     haven:SetPath(havenRoute[2], havenRoute)
     haven:Draw(viewport, 4160 - viewport.xyGlobal.x / 4, 3315 + viewport.xyGlobal.y / 4, 4)
-    local canvas = haven.canvas
+    local canvas = viewport:GetChild(haven.categoryID, haven.dynamicID)
     local icon = assert(marker(canvas))
     assert(icon.x + icon.width / 2 == 20 and icon.y + icon.height / 2 == 16,
         "Havenhythe source destinations must be marked at their surface-map coordinates")
     assert(Fixture.Covers(canvas, 16, 16) and Fixture.Covers(canvas, 20, 16),
         "Havenhythe route strokes must use the same transform as the destination marker")
     haven:Destroy(viewport)
+end
+
+do
+    local owner = Overlay.new()
+    owner:SetPath(destination, route, nil, 1)
+    owner:Draw(viewport, destination.x - (viewport.xyGlobal.x + 48) / 4,
+        destination.z + (viewport.xyGlobal.y + 48) / 4, 4)
+    local key = owner.categoryID .. ":" .. owner.dynamicID
+    local foreignChild = { type = "sprite", Destroy = function() error("foreign component destroyed") end }
+    viewport.widgets[key] = foreignChild
+    owner:Destroy(viewport)
+    assert(viewport.widgets[key] == foreignChild and owner.categoryID == nil
+        and owner.destination == nil and owner.route == nil,
+        "destroying must leave a reused foreign child intact while releasing route state")
+end
+
+do
+    local wrappedViewport = Fixture.Parent({
+        xyGlobal = { x = 100, y = 50 }, width = 100, height = 100, enabled = true,
+    })
+    local getChild = wrappedViewport.GetChild
+    local lastWrapper
+    function wrappedViewport:GetChild(categoryID, dynamicID)
+        local child = getChild(self, categoryID, dynamicID)
+        if not child then return nil end
+        if lastWrapper then lastWrapper.valid = false end
+        local wrapper = { valid = true }
+        setmetatable(wrapper, {
+            __index = function(self, key)
+                assert(self.valid, "a stale native canvas wrapper was dereferenced")
+                return child[key]
+            end,
+            __newindex = function(self, key, value)
+                assert(self.valid, "a stale native canvas wrapper was modified")
+                child[key] = value
+            end,
+        })
+        lastWrapper = wrapper
+        return wrapper
+    end
+    local wrapped = Overlay.new()
+    wrapped:SetPath(destination, route, nil, 1)
+    local before = #state.created
+    local mapX = destination.x - (wrappedViewport.xyGlobal.x + 48) / 4
+    local mapZ = destination.z + (wrappedViewport.xyGlobal.y + 48) / 4
+    wrapped:Draw(wrappedViewport, mapX, mapZ, 4)
+    local rawCanvas = state.created[#state.created]
+    local clears = rawCanvas.clears
+    local firstWrapper = wrappedViewport:GetChild(wrapped.categoryID, wrapped.dynamicID)
+    wrapped:Draw(wrappedViewport, mapX, mapZ, 4)
+    assert(not firstWrapper.valid and rawCanvas.clears == clears and #state.created == before + 1,
+        "fresh wrappers for the same live canvas must preserve unchanged drawing")
+    wrapped:Hide(wrappedViewport)
+    assert(rawCanvas.hidden, "hiding must use the current live canvas wrapper")
+    wrapped:Draw(wrappedViewport, mapX, mapZ, 4)
+    assert(not rawCanvas.hidden and marker(rawCanvas) and #state.created == before + 1,
+        "the live canvas must redraw after hiding without a replacement allocation")
+    wrapped:Destroy(wrappedViewport)
+    assert(rawCanvas.destroyed and wrapped.destination == nil and wrapped.route == nil,
+        "destroying must resolve a fresh live wrapper and discard route data")
 end
 
 print("world-map overlay tests passed")

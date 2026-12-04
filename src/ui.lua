@@ -1,5 +1,6 @@
 local ItemTeleportCatalogue = require("data/curated/item_teleports")
 local ItemTeleportSettings = require("src/item_teleport_settings")
+local WorldMapDiagnosticFilters = require("src/world_map_diagnostic_filters")
 
 local RoutefinderUI = {}
 RoutefinderUI.__index = RoutefinderUI
@@ -359,6 +360,48 @@ function RoutefinderUI:MountSettings(settingsPanel)
         self.callbacks.onInspectWorldMapMenu()
     end)
     self.menuInspectionText = diagnostics:AddText(self.menuInspectionStatus)
+    diagnostics:AddSimpleButton("Find POI sprites", function()
+        local callback = self.callbacks.onFindPOISprites
+        if callback then callback() end
+    end)
+    diagnostics:AddText("Open the map, let it settle, then press Ctrl+Shift+F8 to query supplied sprite IDs directly, "
+        .. "even when unchanged.")
+    diagnostics:AddText("Press again after panning or zooming. No toggling or flashing needed; "
+        .. "map and outside-map matches are reported separately.")
+    diagnostics:AddSimpleButton("Find POI definitions", function()
+        local callback = self.callbacks.onFindPOIDefinitions
+        if callback then callback() end
+    end)
+    diagnostics:AddText("Queries map-element configs immediately; the map need not be open. Includes IDs 526/536, "
+        .. "bank/shop/store names, and supplied sprite matches.")
+    diagnostics:AddText("Exact base/_RS3 name pairs are reported together ahead of standalone matches; "
+        .. "names containing WORKSHOP or a QUEST token are excluded unless explicitly known IDs.")
+    diagnostics:AddText("Visibility fields are raw; definitions do not identify rendered world-map pins or coordinates.")
+    diagnostics:AddSimpleButton("Track flashing POIs", function()
+        local callback = self.callbacks.onTrackFlashingPOIs
+        if callback then callback() end
+    end)
+    diagnostics:AddText("Arm tracking, open the map, and let it settle. First Ctrl+Shift+F8 captures the POI baseline.")
+    diagnostics:AddText("Toggle one POI type, then pan. Sampling stops after 15 seconds; "
+        .. "press Ctrl+Shift+F8 again to finish early.")
+    diagnostics:AddText("Map-area changes are logged; player pin and outside-map changes are summarized separately.")
+    diagnostics:AddText("Snapshot filters affect captures, not explicit POI definition/sprite queries or tracking; "
+        .. "BEGIN/END headers are always retained.")
+    self.diagnosticFilterToggles = {}
+    for _, filter in ipairs(WorldMapDiagnosticFilters) do
+        local enabled = filter.default
+        if self.callbacks.getMapDiagnosticFilter then
+            enabled = self.callbacks.getMapDiagnosticFilter(filter.key) == true
+        end
+        self.diagnosticFilterToggles[filter.key] = diagnostics:AddCheckboxButton({
+            { text = filter.label, value = filter.key, selected = enabled, tooltip = filter.tooltip },
+        }, {
+            onChange = function(_, values)
+                local callback = self.callbacks.onMapDiagnosticFilterChanged
+                if callback then callback(filter.key, #values > 0) end
+            end,
+        })
+    end
 end
 
 function RoutefinderUI:RefreshItemTeleportSettings()
@@ -525,6 +568,7 @@ function RoutefinderUI:_DestroySettings()
     self.teleportDistanceText = nil
     self.teleportDistanceSlider = nil
     self.menuInspectionText = nil
+    self.diagnosticFilterToggles = nil
 end
 
 function RoutefinderUI:Destroy()

@@ -9,10 +9,15 @@ function Fixture.Parent(fields)
 end
 
 function Fixture.Install(namespace)
+    namespace.ComponentType = namespace.ComponentType or {}
+    namespace.ComponentType.CANVAS = namespace.ComponentType.CANVAS or "canvas"
     local state = { created = {} }
     namespace.Canvas = {
         new = function(parent)
-            local canvas = { categoryID = 800, dynamicID = #state.created + 1, items = {}, clears = 0 }
+            local canvas = {
+                categoryID = 800, dynamicID = #state.created + 1,
+                type = namespace.ComponentType.CANVAS, items = {}, clears = 0,
+            }
             local key = canvas.categoryID .. ":" .. canvas.dynamicID
             parent.widgets[key] = canvas
             state.created[#state.created + 1] = canvas

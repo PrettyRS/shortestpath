@@ -16,6 +16,7 @@ local ItemTeleportSettings = require("src/item_teleport_settings")
 local OrthenDevices = require("src/transports/orthen_devices")
 local WorldMap = require("src/world_map")
 local WorldMapInspector = require("src/world_map_inspector")
+local WorldMapDiagnosticFilters = require("src/world_map_diagnostic_filters")
 
 local spellbookDestinations = {}
 for _, provider in ipairs({
@@ -102,6 +103,9 @@ end
 
 for name, default in pairs(BOOLEAN_SETTING_DEFAULTS) do
     settings[name] = storedBoolean(name, default)
+end
+for _, filter in ipairs(WorldMapDiagnosticFilters) do
+    settings[filter.key] = storedBoolean(filter.key, filter.default)
 end
 
 local minimumTeleportDistance = PersistentDB:GetInt(TELEPORT_DISTANCE_STORAGE_KEY)
@@ -741,7 +745,22 @@ end
 ui = RoutefinderUI.new({
     onInspectWorldMapMenu = function()
         menuInspector:Arm()
-        ui:SetMenuInspectionStatus("Open the map and hover the player pin, then press Ctrl+Shift+F8. Pan/zoom and press again. Close the map to stop.")
+        ui:SetMenuInspectionStatus("Open the map and press Ctrl+Shift+F8 to capture the selected diagnostic sections. Pan/zoom and press again. Close the map to stop.")
+    end,
+    onFindPOISprites = function()
+        menuInspector:FindPOISprites(function(message) ui:SetMenuInspectionStatus(message) end)
+    end,
+    onFindPOIDefinitions = function()
+        menuInspector:FindPOIDefinitions(function(message) ui:SetMenuInspectionStatus(message) end)
+    end,
+    onTrackFlashingPOIs = function()
+        menuInspector:TrackPOIs(function(message)
+            ui:SetMenuInspectionStatus(message)
+        end)
+    end,
+    getMapDiagnosticFilter = function(key) return settings[key] end,
+    onMapDiagnosticFilterChanged = function(key, enabled)
+        setBooleanSetting(key, enabled)
     end,
     onLodestonesChanged = function(enabled)
         setBooleanSetting("useLodestones", enabled, "lodestone setting changed")
@@ -840,8 +859,10 @@ menuInspector = WorldMapInspector.new(function(index)
         "Captured map state #%d. Keep the map open; Ctrl+Shift+F8 captures again. Copy the console log.", index))
 end, function()
     ui:SetMenuInspectionStatus("Map inspection stopped. Click Inspect world map to start another session.")
-end, function()
-    return worldMap:GetDiagnostic()
+end, function(includeStatus, includeTrace)
+    return worldMap:GetDiagnostic(includeStatus, includeTrace)
+end, function(key)
+    return settings[key]
 end)
 
 local ShortestPath = {}

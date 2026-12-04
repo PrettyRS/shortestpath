@@ -23,15 +23,15 @@ function Overlay:SetPath(destination, route, transitions, cursor)
 end
 
 function Overlay:Hide(viewport)
-    local canvas = self.canvas and viewport and viewport:GetChild(self.categoryID, self.dynamicID)
-    if canvas then canvas.hidden = true end
+    local canvas = self.categoryID and viewport and viewport:GetChild(self.categoryID, self.dynamicID)
+    if canvas and canvas.type == ui.ComponentType.CANVAS then canvas.hidden = true end
     self.drawn = false
 end
 
 function Overlay:Detach(viewport)
-    local canvas = self.canvas and viewport and viewport:GetChild(self.categoryID, self.dynamicID)
-    if canvas then canvas:Destroy() end
-    self.canvas, self.categoryID, self.dynamicID = nil, nil, nil
+    local canvas = self.categoryID and viewport and viewport:GetChild(self.categoryID, self.dynamicID)
+    if canvas and canvas.type == ui.ComponentType.CANVAS then canvas:Destroy() end
+    self.categoryID, self.dynamicID = nil, nil
     self.drawn = false
 end
 
@@ -45,15 +45,14 @@ function Overlay:Draw(viewport, mapX, mapZ, units)
         self:Detach(viewport)
         return
     end
-    local canvas = self.canvas and viewport:GetChild(self.categoryID, self.dynamicID)
-    if not canvas then
+    local canvas = self.categoryID and viewport:GetChild(self.categoryID, self.dynamicID)
+    if not canvas or canvas.type ~= ui.ComponentType.CANVAS then
         canvas = ui.Canvas.new(viewport)
         canvas:SetPos(0, 0)
         canvas.enabled, canvas.clickthrough = false, true
         self.categoryID, self.dynamicID = canvas.categoryID, canvas.dynamicID
         self.drawn = false
     end
-    self.canvas = canvas
     local position = viewport.xyGlobal
     local width, height = viewport.width, viewport.height
     local originX, originZ = mapX + position.x / units, mapZ - position.y / units

@@ -77,7 +77,7 @@ local function flowHost(height, scrollable)
         function control:SetSelected(value, selected, notify)
             assert(value == choices[1].value)
             self.choice.selected = selected
-            if notify then self.options.onChange(self, selected and { value } or {}) end
+            if notify then self.options.onChange(self, selected and { value } or {}, value, selected) end
         end
         function control:SetDisabled(disabled) self.disabled = disabled end
         settingsCheckboxes[choices[1].value] = control
@@ -108,8 +108,9 @@ local function flowHost(height, scrollable)
         return addFlowComponent(self, "slider", options)
     end
     function host:AddSimpleButton(label, callback, options)
-        buttons[label] = { callback = callback, owner = self }
-        return addFlowComponent(self, "button", options)
+        local component = addFlowComponent(self, "button", options)
+        buttons[label] = { callback = callback, owner = self, component = component }
+        return component
     end
     function host:AddCollapseButton(label, options)
         local section = flowHost(0, false)
@@ -228,8 +229,14 @@ local currentPlayerEntity = { isValid = true, position = { x = 3200.25, z = 3201
 local changedTransportSettings = {}
 local selectedTeleportDistance
 local inspections = 0
+local poiTrackingStarts = 0
+local poiSpriteQueries = 0
+local poiDefinitionQueries = 0
 local ItemTeleportCatalogue = require("data/curated/item_teleports")
 local ItemTeleportSettings = require("src/item_teleport_settings")
+local WorldMapDiagnosticFilters = require("src/world_map_diagnostic_filters")
+local savedDiagnosticFilters = {}
+local changedDiagnosticFilters = {}
 local activeCharacter = "A"
 local characterSettings = {
     A = ItemTeleportSettings.Normalize(nil),
@@ -243,6 +250,21 @@ local RoutefinderUI = require("src/ui")
 local view = RoutefinderUI.new({
     getPlayerEntity = function() return currentPlayerEntity end,
     onInspectWorldMapMenu = function() inspections = inspections + 1 end,
+    onTrackFlashingPOIs = function() poiTrackingStarts = poiTrackingStarts + 1 end,
+    onFindPOISprites = function() poiSpriteQueries = poiSpriteQueries + 1 end,
+    onFindPOIDefinitions = function() poiDefinitionQueries = poiDefinitionQueries + 1 end,
+    getMapDiagnosticFilter = function(key)
+        local saved = savedDiagnosticFilters[key]
+        if saved ~= nil then return saved end
+        for _, filter in ipairs(WorldMapDiagnosticFilters) do
+            if filter.key == key then return filter.default end
+        end
+        error("unknown diagnostic filter " .. key)
+    end,
+    onMapDiagnosticFilterChanged = function(key, enabled)
+        changedDiagnosticFilters[#changedDiagnosticFilters + 1] = { key = key, enabled = enabled }
+        savedDiagnosticFilters[key] = enabled
+    end,
     getUseLodestones = function() return false end,
     onLodestonesChanged = function(value) changedTransportSettings.lodestones = value end,
     getUseSpellbookTeleports = function() return true end,
@@ -317,6 +339,48 @@ local function testNativeSettings()
     assert(passagePage.scrollbarVisible, "expanded Passage controls must scroll inside their tab")
     passagePage:ScrollBy(passagePage.contentHeight)
     assert(passagePage.scrollY > 0 and viewInstance.scrollY == 0)
+    view.tabs:SetActive(4, false)
+    local diagnosticsPage = view.tabs:GetPage(4)
+    local inspectButton = buttons["Inspect world map"]
+    assert(diagnosticsPage.scrollbarVisible, "diagnostic filters must scroll inside their tab")
+    assert(inspectButton.owner == diagnosticsPage and inspectButton.component.y + inspectButton.component.height
+        <= diagnosticsPage.height, "inspection must be reachable at the top of a small settings panel")
+    local trackButton = buttons["Track flashing POIs"]
+    assert(trackButton.owner == diagnosticsPage, "the flashing-POI control must share the scrolling tab")
+    diagnosticsPage:ScrollBy(40)
+    assert(view.menuInspectionText.y >= diagnosticsPage.scrollY
+        and view.menuInspectionText.y + view.menuInspectionText.height <= diagnosticsPage.scrollY + diagnosticsPage.height,
+        "inspection status must remain reachable by scrolling")
+    local findButton = buttons["Find POI sprites"]
+    diagnosticsPage:ScrollBy(findButton.component.y - diagnosticsPage.scrollY)
+    assert(findButton.owner == diagnosticsPage and findButton.component.y >= diagnosticsPage.scrollY
+        and findButton.component.y + findButton.component.height <= diagnosticsPage.scrollY + diagnosticsPage.height,
+        "direct sprite query must remain reachable by scrolling a small settings panel")
+    findButton.callback()
+    assert(poiSpriteQueries == 1, "the scrolled direct-query control must be actionable")
+    local definitionsButton = buttons["Find POI definitions"]
+    diagnosticsPage:ScrollBy(definitionsButton.component.y - diagnosticsPage.scrollY)
+    assert(definitionsButton.owner == diagnosticsPage
+        and definitionsButton.component.y >= diagnosticsPage.scrollY
+        and definitionsButton.component.y + definitionsButton.component.height <= diagnosticsPage.scrollY
+            + diagnosticsPage.height,
+        "the immediate definition query must remain reachable by scrolling a small settings panel")
+    definitionsButton.callback()
+    assert(poiDefinitionQueries == 1, "the scrolled definition-query control must be actionable")
+    diagnosticsPage:ScrollBy(trackButton.component.y - diagnosticsPage.scrollY)
+    assert(trackButton.component.y >= diagnosticsPage.scrollY
+        and trackButton.component.y + trackButton.component.height <= diagnosticsPage.scrollY + diagnosticsPage.height,
+        "the flashing-POI control must remain reachable by scrolling a small settings panel")
+    assert(diagnosticsPage.visible, "small-panel diagnostics must be selectable")
+    trackButton.callback()
+    assert(poiTrackingStarts == 1, "the scrolled flashing-POI control must be actionable")
+    diagnosticsPage:ScrollBy(diagnosticsPage.contentHeight)
+    local lastFilter = view.diagnosticFilterToggles[WorldMapDiagnosticFilters[#WorldMapDiagnosticFilters].key]
+    assert(lastFilter.y >= diagnosticsPage.scrollY
+        and lastFilter.y + lastFilter.height <= diagnosticsPage.scrollY + diagnosticsPage.height,
+        "the final diagnostic filter must remain reachable by scrolling")
+    assert(viewInstance.scrollY == 0, "diagnostic scrolling must stay inside its tab")
+    view.tabs:SetActive(2, false)
     view:AdvanceLogicTick()
     assert(viewInstance.width == 300, "a settled panel must not remount again")
     nativeParent.visibleGlobal = false
@@ -561,9 +625,74 @@ local function testCharacterLogout(first, specialised)
 end
 
 local function testDiagnostics()
-    assert(buttons["Inspect world map"].owner == view.tabs:GetPage(4))
+    local diagnosticsPage = view.tabs:GetPage(4)
+    assert(buttons["Inspect world map"].owner == diagnosticsPage)
+    assert(buttons["Find POI sprites"].owner == diagnosticsPage)
+    assert(buttons["Find POI definitions"].owner == diagnosticsPage)
+    local inspectButton = buttons["Inspect world map"].component
+    local findButton = buttons["Find POI sprites"].component
+    local definitionButton = buttons["Find POI definitions"].component
+    local trackButton = buttons["Track flashing POIs"].component
+    local lastFilter = view.diagnosticFilterToggles[WorldMapDiagnosticFilters[#WorldMapDiagnosticFilters].key]
+    assert(inspectButton.y < view.menuInspectionText.y
+        and view.menuInspectionText.y < findButton.y and findButton.y < definitionButton.y
+        and definitionButton.y < trackButton.y and trackButton.y < lastFilter.y,
+        "snapshot status, sprite and definition queries, timed probe and filters must remain in scrollable flow")
+    assert(diagnosticsPage.scrollbarVisible and lastFilter.y >= diagnosticsPage.height,
+        "small settings panels must scroll to the final diagnostic filter")
+    local help = {}
+    for _, component in ipairs(settingsTexts) do
+        if component.owner == diagnosticsPage and component.y > findButton.y and component.y < trackButton.y then
+            help[#help + 1] = component.content:lower()
+        end
+    end
+    local instructions = table.concat(help, " ")
+    assert(instructions:find("ctrl+shift+f8", 1, true)
+        and instructions:find("unchanged", 1, true)
+        and instructions:find("pan", 1, true)
+        and instructions:find("outside-map", 1, true),
+        "direct-query help must explain repeatable matching and independent scopes")
+    diagnosticsPage:ScrollBy(lastFilter.y)
+    assert(diagnosticsPage.scrollY > 0 and lastFilter.y + lastFilter.height > diagnosticsPage.scrollY,
+        "the final filter must remain reachable by scrolling")
+    diagnosticsPage:ScrollBy(-diagnosticsPage.contentHeight)
+    assert(diagnosticsPage.scrollY == 0 and findButton.y < diagnosticsPage.height,
+        "the new action and inspection status must remain reachable near the top")
+    local filterHelp = {}
+    for _, component in ipairs(settingsTexts) do
+        if component.owner == diagnosticsPage and component.y > trackButton.y then
+            filterHelp[#filterHelp + 1] = component.content:lower()
+        end
+    end
+    assert(table.concat(filterHelp, " "):find("not explicit poi definition/sprite queries or tracking", 1, true),
+        "snapshot filter help must not imply it gates explicit POI actions")
+    for index, filter in ipairs(WorldMapDiagnosticFilters) do
+        local control = assert(view.diagnosticFilterToggles[filter.key])
+        assert(control == settingsCheckboxes[filter.key] and control.owner == diagnosticsPage)
+        assert(control.choice.text == filter.label and control.choice.value == filter.key)
+        assert(control.choice.tooltip == filter.tooltip and control.choice.selected == filter.default)
+        control:SetSelected(filter.key, true, true)
+        local change = changedDiagnosticFilters[#changedDiagnosticFilters]
+        assert(change.key == filter.key and change.enabled == true and savedDiagnosticFilters[filter.key] == true,
+            "enabling a category must save its own key and true")
+        control:SetSelected(filter.key, false, true)
+        change = changedDiagnosticFilters[#changedDiagnosticFilters]
+        assert(change.key == filter.key and change.enabled == false and savedDiagnosticFilters[filter.key] == false,
+            "disabling a category must save its own key and false")
+        if index % 2 == 0 then control:SetSelected(filter.key, true, true) end
+    end
     buttons["Inspect world map"].callback()
     assert(inspections == 1, "the inspector button should arm a capture")
+    buttons["Find POI sprites"].callback()
+    assert(poiSpriteQueries == 2, "the direct-query button must arm its own diagnostic session")
+    buttons["Find POI definitions"].callback()
+    assert(poiDefinitionQueries == 2, "the definition button must query immediately, not arm a key session")
+    buttons["Track flashing POIs"].callback()
+    assert(poiTrackingStarts == 2, "the flashing-POI button should start its own diagnostic session")
+    for index, filter in ipairs(WorldMapDiagnosticFilters) do
+        assert(savedDiagnosticFilters[filter.key] == (index % 2 == 0),
+            "rearming an inspection must not reset diagnostic filters")
+    end
     view:SetMenuInspectionStatus("Right-click a map tile")
     assert(view.menuInspectionText.content == "Right-click a map tile")
 end
@@ -645,6 +774,15 @@ local function testTeardownAndRebuild()
         and not indicator.destroyed and not message.destroyed,
         "remounting native settings must not dismiss player-anchored route feedback")
     assert(view.menuInspectionText.content == "Inspection remains")
+    buttons["Track flashing POIs"].callback()
+    assert(poiTrackingStarts == 3, "the flashing-POI action must remain usable after settings remount")
+    buttons["Find POI sprites"].callback()
+    assert(poiSpriteQueries == 3, "the direct-query action must remain usable after settings remount")
+    for index, filter in ipairs(WorldMapDiagnosticFilters) do
+        local control = view.diagnosticFilterToggles[filter.key]
+        assert(control == settingsCheckboxes[filter.key] and control.choice.selected == (index % 2 == 0),
+            "remounting must restore each saved diagnostic filter")
+    end
     assert(#settingsCombos == 14 and #settingsCollapses == 2)
     assert(view.passageEditors[1].slotSelects[2].selectedID == 8)
     assert(view.passageEditors[2].slotSelects[4].selectedID == 2)
@@ -652,18 +790,31 @@ local function testTeardownAndRebuild()
     local settings = viewInstance
     local tabs = view.tabs
     local sections = settingsCollapses
+    buttons["Find POI definitions"].callback()
+    assert(poiDefinitionQueries == 3, "the definition action must remain usable after settings remount")
     view:Destroy()
     assert(instruction.destroyed and indicator.destroyed and message.destroyed)
     assert(logicCallbacks.routefinder_ephemeral_player_message == nil)
     assert(settings.destroyed and tabs.destroyed and sections[1].destroyed and sections[2].destroyed)
     assert(view.view == nil and view.settingsPanel == nil and view.tabs == nil)
     assert(view.menuInspectionText == nil, "teardown should discard the diagnostic status component")
+    assert(view.diagnosticFilterToggles == nil, "teardown should discard retained diagnostic controls")
     assert(view.passageEditors == nil and view.equipmentToggles == nil,
         "teardown should discard the retained teleport controls")
     local later = RoutefinderUI.new({})
     later:SetMenuInspectionStatus("Capture armed before opening")
     later:MountSettings(nativeParent)
     assert(later.menuInspectionText.content == "Capture armed before opening")
+    buttons["Track flashing POIs"].callback()
+    buttons["Find POI sprites"].callback()
+    assert(poiSpriteQueries == 3, "a UI without the optional query callback must not invoke a stale action")
+    assert(poiTrackingStarts == 3, "a UI without the optional tracking callback must not invoke a stale action")
+    buttons["Find POI definitions"].callback()
+    assert(poiDefinitionQueries == 3, "a UI without the optional definition callback must not invoke a stale action")
+    for _, filter in ipairs(WorldMapDiagnosticFilters) do
+        assert(later.diagnosticFilterToggles[filter.key].choice.selected == filter.default,
+            "UI without a diagnostic getter must use schema defaults")
+    end
     later:Destroy()
 end
 
