@@ -47,10 +47,12 @@ assert(MapLinks.FeatureAt(5519, 2207, 0) == "0_27537"
     and MapLinks.FeatureAt(1119, 206, 3) == nil,
     "the level-1 Moksha landing, exit object, and device need one stable graph feature")
 
+assert(MapLinks.FeatureAt(2129, 3369, 1) == MapLinks.FeatureAt(2131, 3369, 1),
+    "both walkable sides of the Prifddinas fairy ring must share the city feature")
+
 local isolatedFairyRingRegions = {
     BJQ = true, -- Ancient Cavern has no collision or feature raster.
     BJS = true, -- The Lost Grove ring is outside its collision footprint.
-    DJS = true, -- The Prifddinas ring has a larger unlabelled footprint.
     AIS = true, -- Naragi is an isolated destination-only instance.
     BLQ = true, -- Yu'biusk is an isolated destination-only instance.
 }

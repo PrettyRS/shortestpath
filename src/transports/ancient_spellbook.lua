@@ -22,13 +22,15 @@ end
 
 function AncientSpellbook.GetSources(context)
     local available = context.options.availableSpellbookTeleports or {}
+    local sprites = context.options.spellbookSprites or {}
     local destinations = context.options.ancientSpellbookTeleports
         or AncientSpellbook.destinations
     local travelTime = (context.options.transportTimes or {})[AncientSpellbook.id]
         or AncientSpellbook.defaultTravelTime
     local sources = {}
     for _, destination in ipairs(destinations) do
-        if available[destination.name] == true then
+        local spellName = destination.spellName or destination.name
+        if available[spellName] == true then
             sources[#sources + 1] = {
                 x = destination.x,
                 z = destination.z,
@@ -38,6 +40,7 @@ function AncientSpellbook.GetSources(context)
                     id = AncientSpellbook.id,
                     kind = "Ancient Magicks teleport",
                     name = destination.name,
+                    iconSpriteID = sprites[spellName],
                     instruction = "Cast " .. destination.name,
                 },
             }

@@ -10,6 +10,12 @@ local transports = {
     { 3684, 2953, 0, 3684, 2950, 1, "Board Gangplank" },
     { 3684, 2950, 1, 3684, 2953, 0, "Cross Gangplank" },
 
+    -- Miscellania upstairs throne-room doors: loc 4672, cache square (39,60).
+    { 2506, 3857, 1, 2506, 3856, 1, "Open Throne Room Door" },
+    { 2506, 3856, 1, 2506, 3857, 1, "Open Throne Room Door" },
+    { 2506, 3863, 1, 2506, 3864, 1, "Open Throne Room Door" },
+    { 2506, 3864, 1, 2506, 3863, 1, "Open Throne Room Door" },
+
     -- Missing Braindeath brewery stairs and yard gate.
     { 2149, 5092, 1, 2149, 5090, 0, "Climb-down Brewery stairs" },
     { 2149, 5090, 0, 2149, 5092, 1, "Climb-up Brewery stairs" },

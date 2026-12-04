@@ -105,10 +105,12 @@ family("ring_of_slaying", "Ring of slaying",
         destination("Slayer Tower", 3420, 3525, 0),
         destination("Fremennik Slayer Dungeon", 2792, 3615, 0),
     })
+-- Luck-ring Miscellania teleports land in the upstairs throne room (plane 1),
+-- not on the surface beneath it: https://runescape.wiki/w/Miscellania_Castle
 family("ring_of_wealth", "Ring of Wealth", { 20653, 20655, 20657, 20659 },
     true, false, "Ring of Wealth", 37239938, {
         destination("Grand Exchange", 3162, 3464, 0),
-        destination("Miscellania", 2508, 3861, 0, nil, quest("Throne of Miscellania")),
+        destination("Miscellania", 2508, 3861, 1, nil, quest("Throne of Miscellania")),
     })
 family("skills_necklace", "Skills necklace", { 11111, 11109, 11107, 11105 },
     true, false, "Skills necklace", 37241104, {
@@ -292,19 +294,19 @@ family("ram_skull_helm_e", "Ram skull helm(e)", { 15214 }, true, true,
 family("ring_of_fortune", "Ring of Fortune", { 39808, 44558 }, true, true,
     "Ring of Fortune", 37247394, {
         destination("Grand Exchange", 3162, 3464, 0),
-        destination("Miscellania", 2508, 3861, 0, nil, quest("Throne of Miscellania")),
+        destination("Miscellania", 2508, 3861, 1, nil, quest("Throne of Miscellania")),
     })
 -- Keldagrim introduction has no documented quest/achievement signal;
 -- Dark Facet of Luck is an unobserved enchantment (unknownUnlock).
 family("luck_of_the_dwarves", "Luck of the Dwarves", { 39812, 44559 }, true, true,
     "Luck of the Dwarves", 37256425, {
         destination("Grand Exchange", 3162, 3464, 0),
-        destination("Miscellania", 2508, 3861, 0, nil, quest("Throne of Miscellania")),
+        destination("Miscellania", 2508, 3861, 1, nil, quest("Throne of Miscellania")),
     })
 family("hazelmeres_signet_ring", "Hazelmere's signet ring", { 39814, 44560 }, true, true,
     "Hazelmere's signet ring", 37256428, {
         destination("Grand Exchange", 3162, 3464, 0),
-        destination("Miscellania", 2508, 3861, 0, nil, quest("Throne of Miscellania")),
+        destination("Miscellania", 2508, 3861, 1, nil, quest("Throne of Miscellania")),
     })
 -- The charged TokKul-Zo ID is distinct from its uncharged 23644; charges
 -- deplete only while attacking, and the teleport itself consumes no charges.

@@ -28,4 +28,40 @@ function MapCoordinates.ToSource(x, z)
     return x, z
 end
 
+local surface = { name = "RuneScape Surface", defaultX = 3231, defaultZ = 3229, defaultZoom = 75 }
+-- Opening view inferred from the supplied 100% native capture; pin calibration
+-- supersedes this approximate canvas-centre anchor.
+local prifddinas = { name = "Prifddinas", defaultX = 2208, defaultZ = 3360, defaultZoom = 100 }
+local maps = { [surface.name] = surface, [prifddinas.name] = prifddinas }
+
+function MapCoordinates.GetMap(name)
+    return maps[name]
+end
+
+-- Map 231 uses the same x/z as the source world, but most sections start
+-- on plane 1. Its northwest and southwest squares instead start on plane 0.
+-- Source: worldmap_pastes.json above, squares (32..35, 51..53).
+local function prifddinasLevel(x, z)
+    if x < 2048 or x >= 2304 or z < 3264 or z >= 3456 then return nil end
+    return x // 64 == 32 and z // 64 ~= 52 and 0 or 1
+end
+
+function MapCoordinates.ToMap(x, z, level, map)
+    if map == prifddinas then
+        if level == prifddinasLevel(x, z) then return x, z end
+    elseif level == 0 then
+        return MapCoordinates.ToSurface(x, z)
+    end
+end
+
+function MapCoordinates.FromMap(x, z, map)
+    if map == prifddinas then
+        local level = prifddinasLevel(x, z)
+        if level ~= nil then return x, z, level end
+        return nil
+    end
+    local sourceX, sourceZ = MapCoordinates.ToSource(x, z)
+    return sourceX, sourceZ, 0
+end
+
 return MapCoordinates

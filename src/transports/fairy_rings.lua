@@ -53,7 +53,7 @@ FairyRings.destinations = {
     { code = "DIS", name = "Wizards' Tower", x = 3092, z = 3137, level = 0 },
     { code = "DJP", name = "Tower of Life", x = 2658, z = 3230, level = 0 },
     { code = "DJR", name = "Sinclair Mansion west", x = 2676, z = 3587, level = 0 },
-    { code = "DJS", name = "Prifddinas", x = 2130, z = 3369, level = 0,
+    { code = "DJS", name = "Prifddinas", x = 2130, z = 3369, level = 1,
         requiredQuest = "Plague's End" },
     { code = "DKP", name = "Musa Point", x = 2900, z = 3111, level = 0 },
     { code = "DKQ", name = "Glacor Cave", x = 4183, z = 5726, level = 0,

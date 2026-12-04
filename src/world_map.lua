@@ -22,7 +22,6 @@ local INPUT_ID = "shortestpath_world_map_input"
 local FOCUS_ID = "shortestpath_world_map_focus"
 local TRACE_LIMIT = 16
 local TRACE_SETTLE_FRAMES = 8
-local DEFAULT_SURFACE_X, DEFAULT_SURFACE_Z, DEFAULT_SURFACE_ZOOM = 3231, 3229, 75
 
 local surface
 
@@ -107,16 +106,15 @@ surface = function()
         or viewport.categoryID ~= -1 or viewport.dynamicID ~= -1
         or not viewport.visibleGlobal or viewport.width <= 0 or viewport.height <= 0 then return nil end
     local name = interface:GetComponent(MAP_NAME_STATIC_ID)
-    if not name or name.type ~= ui.ComponentType.LABEL or not name.visibleGlobal
-        or name.content ~= "RuneScape Surface" then
-        return nil
-    end
-    return interface, viewport
+    if not name or name.type ~= ui.ComponentType.LABEL or not name.visibleGlobal then return nil end
+    local map = MapCoordinates.GetMap(name.content)
+    if not map then return nil end
+    return interface, viewport, map
 end
 
 local function inputSurface(self, sourceID)
-    local interface, viewport = surface()
-    if not viewport then
+    local interface, viewport, map = surface()
+    if not viewport or map ~= self.map then
         if self.bound then self:_Detach(false) end
         return nil
     end
@@ -155,9 +153,15 @@ local function validPlayer(coordinate)
         and level >= 0 and level <= 3 and (x ~= 0 or z ~= 0)
 end
 
-local function selectDestination(self, coordinate, generation)
+local function playerMapPosition(player, map)
+    if map.name == "RuneScape Surface" then return MapCoordinates.ToSurface(player.x, player.z) end
+    return MapCoordinates.ToMap(player.x, player.z, player.level, map)
+end
+
+local function selectDestination(self, coordinate, generation, map)
     if self.destroyed or self.generation ~= generation or not Player.IsAvailable() then return end
-    if not surface() then return end
+    local _, viewport, currentMap = surface()
+    if not viewport or currentMap ~= map then return end
     local player = mapVariables()
     if validPlayer(player) then self.onDestination(coordinate) end
 end
@@ -191,9 +195,11 @@ function WorldMap:_RecordTrace(phase, sourceID, x, y, restart, source)
     if validPlayer(player) then
         sample.playerX, sample.playerZ, sample.playerLevel = player.x, player.z, player.level
         if self.mapX and self.mapUnits and self.pinX then
-            local playerX, playerZ = MapCoordinates.ToSurface(player.x, player.z)
-            sample.errorX = (playerX - self.mapX) * self.mapUnits - self.pinX
-            sample.errorY = (self.mapZ - playerZ) * self.mapUnits - self.pinY
+            local playerX, playerZ = playerMapPosition(player, self.map)
+            if playerX then
+                sample.errorX = (playerX - self.mapX) * self.mapUnits - self.pinX
+                sample.errorY = (self.mapZ - playerZ) * self.mapUnits - self.pinY
+            end
         end
     end
     sample.pinX, sample.pinY, sample.arrow = self.pinX, self.pinY, self.arrow == true
@@ -250,6 +256,7 @@ function WorldMap:_Detach(cleanupLive)
         end
     end
     self.bound = false
+    self.map = nil
     self.hookEpoch = self.hookEpoch + 1
     self.hoverSinceProjection = false
     self.scaleX, self.scaleY = nil, nil
@@ -263,14 +270,16 @@ end
 
 function WorldMap:_Sync(bind)
     if self.destroyed then return end
-    local interface, viewport = surface()
+    local interface, viewport, map = surface()
     if not viewport then
         if self.bound then self:_Detach(true) end
         return
     end
+    if self.bound and self.map ~= map then self:_Detach(true) end
     local entering = not self.bound
     if entering then
         self.bound = true
+        self.map = map
         self.generation = self.generation + 1
         self.mapMenuEvents = 0
     end
@@ -302,8 +311,8 @@ end
 
 function WorldMap:_Hover(x, y)
     if self.destroyed or not self.bound then return true end
-    local _, viewport = surface()
-    if not viewport then
+    local _, viewport, map = surface()
+    if not viewport or map ~= self.map then
         self:_Detach(false)
         return true
     end
@@ -373,11 +382,12 @@ function WorldMap:_UpdateProjection(interface, viewport, initial)
         and self.mapUnits == (zoom == 37 and 1.5 or zoom / 25) then
         self.scaleX, self.scaleY = nil, nil
     end
-    local visiblePin = self.pinX and inside(viewport, self.pinX, self.pinY)
+    local playerX, playerZ = playerMapPosition(player, self.map)
+    local visiblePin = playerX and self.pinX and inside(viewport, self.pinX, self.pinY)
     -- Native scale: 100% is four UI units per tile.
     -- https://runescape.wiki/w/World_map#Zooming
     local units = zoom == 37 and 1.5 or zoom / 25
-    local useDefault = not visiblePin and initial and zoom == DEFAULT_SURFACE_ZOOM and Player.IsAvailable()
+    local useDefault = not visiblePin and initial and zoom == self.map.defaultZoom and Player.IsAvailable()
     local canvas, canvasOrigin
     if not visiblePin and (self.defaultProjection or useDefault) then
         canvas = ui.Interfaces:GetComponent(CANVAS_ID)
@@ -397,7 +407,7 @@ function WorldMap:_UpdateProjection(interface, viewport, initial)
     end
     self.nativeMapX, self.nativeMapZ = nil, nil
     if visiblePin then
-        local playerX, playerZ = MapCoordinates.ToSurface(player.x, player.z)
+        -- Only a player on a section represented by this map can anchor it.
         self.nativeMapX = playerX - self.pinX / units
         self.nativeMapZ = playerZ + self.pinY / units
     elseif useDefault then
@@ -406,7 +416,7 @@ function WorldMap:_UpdateProjection(interface, viewport, initial)
         local cx, cy = canvasOrigin.x + canvas.width / 2, canvasOrigin.y + canvas.height / 2
         self.defaultCanvasX, self.defaultCanvasY = canvasOrigin.x, canvasOrigin.y
         self.defaultCanvasWidth, self.defaultCanvasHeight = canvas.width, canvas.height
-        rebaseProjection(self, DEFAULT_SURFACE_X - cx / units, DEFAULT_SURFACE_Z + cy / units, units)
+        rebaseProjection(self, self.map.defaultX - cx / units, self.map.defaultZ + cy / units, units)
         self.defaultProjection, self.tracked = true, true
         self.projectionMode, self.projectionReason = "approximate", nil
         self:_RecordTrace("default-center", nil, nil, nil, true)
@@ -523,7 +533,7 @@ end
 
 function WorldMap:_Target()
     local _, viewport = surface()
-    if not viewport or not self.bound then return self:_Unavailable("surface viewport unavailable") end
+    if not viewport or not self.bound then return self:_Unavailable("map viewport unavailable") end
     if not Mouse.IsAvailable() then return self:_Unavailable("mouse unavailable") end
     if not Player.IsAvailable() then return self:_Unavailable("player unavailable") end
     if not self.scaleX or not self.scaleY then return self:_Unavailable("no native hover calibration") end
@@ -543,11 +553,12 @@ function WorldMap:_Target()
         or targetZ < Coordinates.MIN_WORLD_COORDINATE or targetZ > Coordinates.MAX_WORLD_COORDINATE then
         return self:_Unavailable("projected tile outside world bounds")
     end
-    local tileChanged = targetX ~= self.cachedX or targetZ ~= self.cachedZ
+    local sourceX, sourceZ, sourceLevel = MapCoordinates.FromMap(targetX, targetZ, self.map)
+    if not sourceX then return self:_Unavailable("projected tile outside selected map") end
+    local tileChanged = targetX ~= self.cachedX or targetZ ~= self.cachedZ or self.map ~= self.cachedMap
     if tileChanged then
-        self.cachedX, self.cachedZ = targetX, targetZ
-        local sourceX, sourceZ = MapCoordinates.ToSource(targetX, targetZ)
-        self.cachedCoordinate = Coordinates.FromAbsolute(sourceX, sourceZ, 0)
+        self.cachedX, self.cachedZ, self.cachedMap = targetX, targetZ, self.map
+        self.cachedCoordinate = Coordinates.FromAbsolute(sourceX, sourceZ, sourceLevel)
     end
     if tileChanged or self.cachedProjectionMode ~= self.projectionMode then
         self.cachedProjectionMode = self.projectionMode
@@ -563,7 +574,7 @@ function WorldMap:_RenderPath(viewport)
         return
     end
     self.overlay:Draw(viewport, self.nativeMapX or self.mapX,
-        self.nativeMapZ or self.mapZ, self.mapUnits)
+        self.nativeMapZ or self.mapZ, self.mapUnits, self.map)
 end
 
 function WorldMap:SetPath(destination, route, transitions, cursor)
@@ -586,7 +597,7 @@ function WorldMap:_Menu(event)
     local coordinate = self:_Target()
     if not coordinate then return end
     self.reason = self.projectionMode == "approximate" and "ready (approximate)" or "ready"
-    menu:Add(self.cachedLabel, selectDestination, self, coordinate, self.generation)
+    menu:Add(self.cachedLabel, selectDestination, self, coordinate, self.generation, self.map)
     menu:Swap(count, count + 1)
 end
 

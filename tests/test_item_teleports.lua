@@ -163,11 +163,11 @@ assert(#sources == 1 and sources[1].transport.itemTeleportKey == passageKey
     and sources[1].transport.kind == "Item teleport"
     and sources[1].transport.name == "Castle Wars"
     and sources[1].transport.instruction ==
-        "Use Passage of the Abyss (red), slot 2: Ring of duelling to Castle Wars"
+        "Use Passage of the Abyss\n\nSlot 2: Ring of duelling to Castle Wars"
     and sources[1].x == 2442 and sources[1].z == 3089
     and sources[1].level == 0 and sources[1].cost == 3
     and sources[1].originX == nil and sources[1].originZ == nil,
-    "passage instructions identify colour, slot and shared destination")
+    "Passage instructions separate the item from its slot and destination; the icon identifies colour")
 context.directDistance = 10
 assert(not ItemTeleports.IsEnabled(context),
     "transport threshold is exclusive at the boundary")

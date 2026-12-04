@@ -4,6 +4,7 @@ local Fixture = require("tests/ui_canvas_fixture")
 ui = {}
 local state = Fixture.Install(ui)
 local Overlay = require("src/world_map_overlay")
+local MapCoordinates = require("src/world_map_coordinates")
 local viewport = Fixture.Parent({ xyGlobal = { x = 100, y = 50 }, width = 100, height = 100, enabled = true })
 local overlay = Overlay.new()
 local destination = { x = 1012, z = 1988, level = 0 }
@@ -194,6 +195,75 @@ do
     wrapped:Destroy(wrappedViewport)
     assert(rawCanvas.destroyed and wrapped.destination == nil and wrapped.route == nil,
         "destroying must resolve a fresh live wrapper and discard route data")
+end
+
+do
+    local prif = MapCoordinates.GetMap("Prifddinas")
+    local surface = MapCoordinates.GetMap("RuneScape Surface")
+    local mapOverlay = Overlay.new()
+    local mapViewport = Fixture.Parent({
+        xyGlobal = { x = 100, y = 50 }, width = 100, height = 100, enabled = true,
+    })
+    local corner = {
+        { x = 2109, z = 3300, level = 0 }, { x = 2110, z = 3300, level = 0 },
+        { x = 2111, z = 3300, level = 0 }, { x = 2112, z = 3300, level = 1 },
+        { x = 2113, z = 3300, level = 1 },
+    }
+    local function onMap(map, x, z)
+        mapOverlay:Draw(mapViewport, x - (mapViewport.xyGlobal.x + 48) / 4,
+            z + (mapViewport.xyGlobal.y + 48) / 4, 4, map)
+        return mapViewport:GetChild(mapOverlay.categoryID, mapOverlay.dynamicID)
+    end
+    mapOverlay:SetPath(corner[5], corner)
+    local mapCanvas = onMap(surface, 2113, 3300)
+    local surfaceRuns = mapOverlay.runs
+    assert(#surfaceRuns == 2 and surfaceRuns[1] == 1 and surfaceRuns[2] == 3
+        and not marker(mapCanvas) and Fixture.Covers(mapCanvas, 40, 48)
+        and not Fixture.Covers(mapCanvas, 44, 48),
+        "the Surface draws only the level-zero section and hides a Prifddinas destination")
+    local clears = mapCanvas.clears
+    mapCanvas = onMap(prif, 2113, 3300)
+    local prifRuns = mapOverlay.runs
+    assert(mapCanvas.clears == clears + 1 and prifRuns ~= surfaceRuns
+        and #prifRuns == 4 and prifRuns[1] == 1 and prifRuns[2] == 3
+        and prifRuns[3] == 4 and prifRuns[4] == 5
+        and marker(mapCanvas).x + marker(mapCanvas).width / 2 == 48
+        and Fixture.Covers(mapCanvas, 40, 48) and Fixture.Covers(mapCanvas, 44, 48)
+        and not Fixture.Covers(mapCanvas, 42, 48),
+        "switching maps with the same route must rebuild the runs, marker, and cached drawing")
+    clears = mapCanvas.clears
+    assert(onMap(prif, 2113, 3300).clears == clears and mapOverlay.runs == prifRuns,
+        "drawing the same map again must reuse the prepared runs and canvas commands")
+    mapCanvas = onMap(surface, 2113, 3300)
+    assert(mapCanvas.clears == clears + 1 and mapOverlay.runs ~= prifRuns
+        and not marker(mapCanvas) and not Fixture.Covers(mapCanvas, 44, 48),
+        "switching back must not retain Prifddinas triangles or its marker")
+    onMap(prif, 2113, 3300)
+    local upper = {
+        { x = 2150, z = 3330, level = 1 },
+        { x = 2151, z = 3330, level = 1 },
+        { x = 2152, z = 3330, level = 1 },
+    }
+    mapOverlay:SetPath(upper[3], upper)
+    local retainedRuns = mapOverlay.runs
+    assert(#retainedRuns == 2 and retainedRuns[1] == 1 and retainedRuns[2] == 3,
+        "SetPath must build replacement route runs against the currently selected map")
+    mapCanvas = onMap(prif, 2152, 3330)
+    assert(mapOverlay.runs == retainedRuns and marker(mapCanvas)
+        and Fixture.Covers(mapCanvas, 40, 48) and Fixture.Covers(mapCanvas, 48, 48),
+        "a replacement level-one route must render without an extra map-triggered rebuild")
+    for _, z in ipairs({ 3300, 3420 }) do
+        mapOverlay:SetPath({ x = 2111, z = z, level = 0 }, nil)
+        assert(marker(onMap(prif, 2111, z)),
+            "Prifddinas must show a level-zero destination in each western corner section")
+        mapOverlay:SetPath({ x = 2111, z = z, level = 1 }, nil)
+        assert(not marker(onMap(prif, 2111, z)),
+            "Prifddinas must hide a non-base-plane destination in each corner section")
+    end
+    mapOverlay:SetPath({ x = 2304, z = 3330, level = 1 }, nil)
+    assert(not marker(onMap(prif, 2304, 3330)),
+        "Prifddinas must hide a destination just outside map coverage")
+    mapOverlay:Destroy(mapViewport)
 end
 
 print("world-map overlay tests passed")

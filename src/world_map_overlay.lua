@@ -15,7 +15,7 @@ function Overlay:SetPath(destination, route, transitions, cursor)
     if self.destination == destination and self.route == route
         and self.transitions == transitions and self.cursor == cursor then return false end
     if self.route ~= route or self.transitions ~= transitions then
-        self.runs = route and MapRoute.Build(route, transitions) or nil
+        self.runs = route and MapRoute.Build(route, transitions, self.map) or nil
     end
     self.destination, self.route, self.transitions, self.cursor = destination, route, transitions, cursor
     self.dirty = true
@@ -37,10 +37,15 @@ end
 
 function Overlay:Destroy(viewport)
     self:Detach(viewport)
-    self.destination, self.route, self.transitions, self.runs = nil, nil, nil, nil
+    self.destination, self.route, self.transitions, self.runs, self.map = nil, nil, nil, nil, nil
 end
 
-function Overlay:Draw(viewport, mapX, mapZ, units)
+function Overlay:Draw(viewport, mapX, mapZ, units, map)
+    if self.map ~= map then
+        self.map = map
+        self.runs = self.route and MapRoute.Build(self.route, self.transitions, map) or nil
+        self.dirty = true
+    end
     if not self.destination and (not self.route or #self.route == 0) then
         self:Detach(viewport)
         return
@@ -61,22 +66,24 @@ function Overlay:Draw(viewport, mapX, mapZ, units)
     if not self.drawn or self.width ~= width or self.height ~= height then canvas:SetSize(width, height) end
     canvas:Clear()
     if self.route then
-        MapRoute.Draw(canvas, self.route, self.runs, self.cursor, originX, originZ, units, width, height)
+        MapRoute.Draw(canvas, self.route, self.runs, self.cursor, originX, originZ, units, width, height, map)
     end
     local destination = self.destination
-    if destination and destination.level == 0 then
-        local destinationX, destinationZ = MapCoordinates.ToSurface(destination.x, destination.z)
-        local x = math.floor((destinationX - originX) * units + 0.5) - MARKER_SIZE / 2
-        local y = math.floor((originZ - destinationZ) * units + 0.5) - MARKER_SIZE / 2
-        local left, top = math.max(0, x), math.max(0, y)
-        local right, bottom = math.min(width, x + MARKER_SIZE), math.min(height, y + MARKER_SIZE)
-        if right > left and bottom > top then
-            if left == x and top == y and right == x + MARKER_SIZE and bottom == y + MARKER_SIZE then
-                canvas:AddSprite(x, y, MARKER_SIZE, MARKER_SIZE, DESTINATION_SPRITE, 0xFFFFFFFF)
-            else
-                local uvs = Rect.new((left - x) / MARKER_SIZE, (top - y) / MARKER_SIZE,
-                    (right - left) / MARKER_SIZE, (bottom - top) / MARKER_SIZE)
-                canvas:AddSprite(left, top, right - left, bottom - top, DESTINATION_SPRITE, uvs, 0xFFFFFFFF)
+    if destination then
+        local destinationX, destinationZ = MapCoordinates.ToMap(destination.x, destination.z, destination.level, map)
+        if destinationX then
+            local x = math.floor((destinationX - originX) * units + 0.5) - MARKER_SIZE / 2
+            local y = math.floor((originZ - destinationZ) * units + 0.5) - MARKER_SIZE / 2
+            local left, top = math.max(0, x), math.max(0, y)
+            local right, bottom = math.min(width, x + MARKER_SIZE), math.min(height, y + MARKER_SIZE)
+            if right > left and bottom > top then
+                if left == x and top == y and right == x + MARKER_SIZE and bottom == y + MARKER_SIZE then
+                    canvas:AddSprite(x, y, MARKER_SIZE, MARKER_SIZE, DESTINATION_SPRITE, 0xFFFFFFFF)
+                else
+                    local uvs = Rect.new((left - x) / MARKER_SIZE, (top - y) / MARKER_SIZE,
+                        (right - left) / MARKER_SIZE, (bottom - top) / MARKER_SIZE)
+                    canvas:AddSprite(left, top, right - left, bottom - top, DESTINATION_SPRITE, uvs, 0xFFFFFFFF)
+                end
             end
         end
     end

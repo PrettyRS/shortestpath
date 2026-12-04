@@ -8,20 +8,21 @@ local INSET = 2 -- Keep the rounded integer mesh inside the viewport.
 local CORNER_TRIM = 8 -- UI units, capped at half of each neighboring leg.
 
 -- Keep indices into the source route; a corner belongs to both adjacent runs.
-function WorldMapRoute.Build(route, transitions)
+function WorldMapRoute.Build(route, transitions, map)
     local runs = {}
     local first, dx, dz
     for i = 2, #route do
         local from, to = route[i - 1], route[i]
         local stepX, stepZ = to.x - from.x, to.z - from.z
-        local walking = from.level == 0 and to.level == 0
+        local walking = from.level == to.level
             and (not transitions or transitions[i] == nil)
             and stepX >= -1 and stepX <= 1 and stepZ >= -1 and stepZ <= 1
             and (stepX ~= 0 or stepZ ~= 0)
         if walking then
-            local fromX, fromZ = MapCoordinates.ToSurface(from.x, from.z)
-            local toX, toZ = MapCoordinates.ToSurface(to.x, to.z)
-            walking = toX - fromX == stepX and toZ - fromZ == stepZ
+            local fromX, fromZ = MapCoordinates.ToMap(from.x, from.z, from.level, map)
+            local toX, toZ = MapCoordinates.ToMap(to.x, to.z, to.level, map)
+            walking = fromX ~= nil and toX ~= nil
+                and toX - fromX == stepX and toZ - fromZ == stepZ
         end
         if walking then
             if not first then
@@ -124,7 +125,7 @@ local function bend(canvas, sx, sy, cx, cy, ex, ey, ix, iy, ox, oy, trim, right,
     return count
 end
 
-function WorldMapRoute.Draw(canvas, route, runs, cursor, originX, originZ, units, width, height)
+function WorldMapRoute.Draw(canvas, route, runs, cursor, originX, originZ, units, width, height, map)
     if width <= 2 * INSET or height <= 2 * INSET then return 0 end
     local right, bottom = width - INSET, height - INSET
     local count = 0
@@ -139,8 +140,8 @@ function WorldMapRoute.Draw(canvas, route, runs, cursor, originX, originZ, units
                 endTrim = cornerTrim(route, first, last, runs[i + 3], cursor, units)
             end
             first = math.max(first, cursor)
-            local fromX, fromZ = MapCoordinates.ToSurface(route[first].x, route[first].z)
-            local toX, toZ = MapCoordinates.ToSurface(route[last].x, route[last].z)
+            local fromX, fromZ = MapCoordinates.ToMap(route[first].x, route[first].z, route[first].level, map)
+            local toX, toZ = MapCoordinates.ToMap(route[last].x, route[last].z, route[last].level, map)
             local x0, y0 = (fromX - originX) * units, (originZ - fromZ) * units
             local x1, y1 = (toX - originX) * units, (originZ - toZ) * units
             local dx, dy = direction(route, first, last)

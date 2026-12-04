@@ -82,6 +82,7 @@ function Lodestones.GetSources(context)
     local unlocked = context.options.unlockedLodestones
     local configuredTimes = context.options.transportTimes or {}
     local travelTime = configuredTimes[Lodestones.id] or Lodestones.defaultTravelTime
+    local homeSpriteID = (context.options.spellbookSprites or {})["Home Teleport"]
     local sources = {}
     for _, destination in ipairs(destinations) do
         if unlocked == nil or unlocked[destination.name] == true then
@@ -94,6 +95,7 @@ function Lodestones.GetSources(context)
                     id = Lodestones.id,
                     kind = "Lodestone teleport",
                     name = destination.name,
+                    iconSpriteID = homeSpriteID,
                     instruction = "Use the " .. destination.name .. " lodestone",
                 },
             }

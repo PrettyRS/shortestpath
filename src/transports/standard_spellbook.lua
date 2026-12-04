@@ -73,6 +73,7 @@ end
 
 function StandardSpellbook.GetSources(context)
     local available = context.options.availableSpellbookTeleports or {}
+    local sprites = context.options.spellbookSprites or {}
     local destinations = context.options.standardSpellbookTeleports
         or StandardSpellbook.destinations
     local travelTime = (context.options.transportTimes or {})[StandardSpellbook.id]
@@ -80,7 +81,8 @@ function StandardSpellbook.GetSources(context)
     local sources = {}
     local completed
     for _, destination in ipairs(destinations) do
-        local castable = available[destination.spellName or destination.name] == true
+        local spellName = destination.spellName or destination.name
+        local castable = available[spellName] == true
         if castable and destination.requiredQuest then
             completed = completed or Requirements.CompletedQuests(context.options)
             castable = Requirements.Has(completed, destination.requiredQuest)
@@ -97,6 +99,7 @@ function StandardSpellbook.GetSources(context)
                     id = StandardSpellbook.id,
                     kind = "Standard spellbook teleport",
                     name = destination.name,
+                    iconSpriteID = sprites[spellName],
                     instruction = destination.instruction or ("Cast " .. destination.name),
                 },
             }

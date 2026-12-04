@@ -15,6 +15,39 @@ local SUCCESS_COLOUR = 0xFFE066FF
 local MAXIMUM_TELEPORT_DISTANCE = 250
 local TELEPORT_DISTANCE_STEP = 10
 
+local INSTRUCTION_ICON_SIZE = 32
+local INSTRUCTION_ICON_GAP = 8
+
+local function instructionText(text)
+    return (text:gsub("\r\n", "<br>"):gsub("[\r\n]", "<br>"))
+end
+
+local function instructionContent(self, tooltip, content)
+    local icon = ui.Sprite.new(content)
+    icon:SetSize(INSTRUCTION_ICON_SIZE, INSTRUCTION_ICON_SIZE)
+    icon:SetPos(0, math.floor((tooltip.contentHeight - INSTRUCTION_ICON_SIZE) / 2))
+    icon.clickthrough = true
+    if self.lodestoneInstructionObjectID then
+        icon:SetAssociatedObject(self.lodestoneInstructionObjectID)
+        icon.associatedObjectQuantityMode = ui.ObjectQuantityDisplayMode.NEVER
+    else
+        icon.spriteID = self.lodestoneInstructionSpriteID
+    end
+    local textX = INSTRUCTION_ICON_SIZE + INSTRUCTION_ICON_GAP
+    local label = ui.Text.new(content)
+    label:SetPos(textX, 0)
+    label:SetSize(-textX, 0, 1.0, 1.0)
+    label.content = tooltip.text
+    label.font = id.Font.MUSEO_SANS_13PT_BOLD
+    label.rgba = 0xE9E5DDFF
+    label.maxLines = 0
+    label.alignHorizontal = ui.AlignMode.TOPLEFT
+    label.alignVertical = ui.AlignMode.CENTRE
+    label.isShadowed = true
+    label.clickthrough = true
+    return { icon = icon, label = label }
+end
+
 function RoutefinderUI.new(callbacks)
     return setmetatable({
         callbacks = callbacks,
@@ -87,9 +120,9 @@ function RoutefinderUI:_CreateLodestoneInstruction()
     if not self:_PlayerScreenPosition() then return end
     local parent = ui.Interfaces:GetComponent(id.Component.TOPLEVEL_V2__GAME_AREA)
     if not parent then return end
-    self.lodestoneInstruction = prettyui.AnchoredTooltip.show({
+    local options = {
         parent = parent,
-        text = self.lodestoneInstructionText,
+        text = instructionText(self.lodestoneInstructionText),
         anchor = function() return self:_PlayerScreenPosition() end,
         offsetY = 6,
         maxWidth = 260,
@@ -97,7 +130,19 @@ function RoutefinderUI:_CreateLodestoneInstruction()
         paddingY = 6,
         backgroundAlpha = 0.85,
         clickthrough = true,
-    })
+    }
+    if self.lodestoneInstructionObjectID or self.lodestoneInstructionSpriteID then
+        local font = config.Font.MUSEO_SANS_13PT_BOLD
+        local textX = INSTRUCTION_ICON_SIZE + INSTRUCTION_ICON_GAP
+        options.width = math.min(options.maxWidth,
+            font:GetStringWidth(options.text, false) + textX + options.paddingX * 2)
+        local textWidth = options.width - textX - options.paddingX * 2
+        local textHeight = font:GetStringHeightAndLineCount(
+            options.text, textWidth, font.baseline, false, false, false)
+        options.height = math.max(INSTRUCTION_ICON_SIZE, textHeight) + options.paddingY * 2
+        options.buildContent = function(tooltip, content) return instructionContent(self, tooltip, content) end
+    end
+    self.lodestoneInstruction = prettyui.AnchoredTooltip.show(options)
 end
 
 function RoutefinderUI:_CreateCalculationIndicator()
@@ -506,16 +551,27 @@ function RoutefinderUI:SetMenuInspectionStatus(text)
     if self.menuInspectionText then self.menuInspectionText.content = text end
 end
 
-function RoutefinderUI:SetLodestoneInstruction(name)
-    self:SetTransportInstruction("Use the " .. tostring(name) .. " lodestone")
+function RoutefinderUI:SetLodestoneInstruction(name, iconSpriteID)
+    self:SetTransportInstruction("Use the " .. tostring(name) .. " lodestone", nil, iconSpriteID)
 end
 
-function RoutefinderUI:SetTransportInstruction(text)
+function RoutefinderUI:SetTransportInstruction(text, iconObjectID, iconSpriteID)
     text = tostring(text)
-    if self.lodestoneInstructionText == text and self.lodestoneInstruction then return end
+    if self.lodestoneInstructionText == text
+        and self.lodestoneInstructionObjectID == iconObjectID
+        and self.lodestoneInstructionSpriteID == iconSpriteID
+        and self.lodestoneInstruction then return end
+    local customContent = self.lodestoneInstructionObjectID or self.lodestoneInstructionSpriteID
+        or iconObjectID or iconSpriteID
     self.lodestoneInstructionText = text
+    self.lodestoneInstructionObjectID = iconObjectID
+    self.lodestoneInstructionSpriteID = iconSpriteID
+    if self.lodestoneInstruction and customContent then
+        self.lodestoneInstruction:Destroy()
+        self.lodestoneInstruction = nil
+    end
     if self.lodestoneInstruction then
-        self.lodestoneInstruction:SetText(text)
+        self.lodestoneInstruction:SetText(instructionText(text))
         self.lodestoneInstruction:Show()
     else
         self:_CreateLodestoneInstruction()
@@ -524,6 +580,8 @@ end
 
 function RoutefinderUI:ClearLodestoneInstruction()
     self.lodestoneInstructionText = nil
+    self.lodestoneInstructionObjectID = nil
+    self.lodestoneInstructionSpriteID = nil
     if self.lodestoneInstruction then
         self.lodestoneInstruction:Destroy()
         self.lodestoneInstruction = nil

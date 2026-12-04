@@ -534,13 +534,46 @@ local prifddinasJob = assert(RoutePlanner.Start(
         },
         maxGuildTeleportToggle = 0,
         useBoatTransports = false,
-        neighborMask = function() return 0xFF end,
+        neighborMask = function(x, z, level) return Collision.NeighborMask(x, z, level) end,
     }
 ))
 assert(prifddinasJob.transport
     and prifddinasJob.transport.id == "lodestones"
     and prifddinasJob.transport.name == "Prifddinas",
     "Prifddinas routing should prefer its closer lodestone over Max Guild Teleport")
+
+local prifddinasEntranceJob = assert(RoutePlanner.Start(
+    2242, 3250, 0, 2208, 3360, 1, {
+        useLodestones = false,
+        useSpellbookTeleports = false,
+        useBoatTransports = false,
+        useCharterShips = false,
+        useSpiritTrees = false,
+        useFairyRings = false,
+        useOrthenDevices = false,
+        useMagicCarpets = false,
+        neighborMask = function(x, z, level) return Collision.NeighborMask(x, z, level) end,
+    }
+))
+for _, job in ipairs({ prifddinasJob, prifddinasEntranceJob }) do
+    local result
+    for _ = 1, 128 do
+        local route, routeError, done = RoutePlanner.Step(job, 512)
+        assert(not routeError, routeError)
+        if done then result = route; break end
+    end
+    local last = assert(result and result[#result], "the Prifddinas route must complete")
+    assert(last.x == 2208 and last.z == 3360 and last.level == 1,
+        "both lodestone and entrance routes must reach the requested city tile")
+    for i = 2, #result do
+        local from, to = result[i - 1], result[i]
+        if not to.transition then
+            assert(from.level == to.level
+                and Collision.CanStep(from.x, from.z, to.x, to.z, to.level),
+                "Prifddinas walking must respect actual collision and floor transitions")
+        end
+    end
+end
 
 assert(#AncientSpellbook.destinations == 8,
     "all fixed Ancient Magicks teleports should be modeled")
@@ -2098,6 +2131,47 @@ local function testItemRoutes()
         end
         return false
     end
+    local miscellaniaRings = {}
+    for _, ring in ipairs(FairyRings.destinations) do
+        if ring.code == "CIP" or ring.code == "DLQ" then miscellaniaRings[#miscellaniaRings + 1] = ring end
+    end
+    local fairyTargetX, fairyTargetZ = walkingNeighbor(3423, 3016, 0)
+    local function verifyMiscellaniaAccess(key)
+        local routeOptions = options(key)
+        routeOptions.useFairyRings = true
+        routeOptions.fairyRingAccess = true
+        routeOptions.fairyRingDestinations = miscellaniaRings
+        routeOptions.completedQuests = { ["The Fremennik Trials"] = true }
+        local accessJob = assert(RoutePlanner.Start(3213, 3376, 0, fairyTargetX, fairyTargetZ, 0, routeOptions))
+        local accessNodes = finish(accessJob)
+        assert(accessNodes[2].transition.itemTeleportKey == key
+            and accessNodes[2].level == 1,
+            "luck-ring access must land upstairs in Miscellania, including Passage-stored rings")
+        local openedThroneDoor, descended, usedFairyRing = false, false, false
+        for _, node in ipairs(accessNodes) do
+            local transition = node.transition
+            if transition and transition.kind == "Open Throne Room Door" then
+                openedThroneDoor = true
+            elseif transition and transition.originLevel == 1 and transition.destinationLevel == 0 then
+                assert(openedThroneDoor, "the route must leave the throne room before descending")
+                descended = true
+            elseif transition and transition.kind == "Fairy ring" then
+                assert(descended and transition.name == "CIP to DLQ",
+                    "the route must descend from the throne room before using CIP")
+                usedFairyRing = true
+            end
+        end
+        assert(usedFairyRing, "the corrected upstairs landing must still support genuine fairy-ring access")
+    end
+    for _, familyID in ipairs({
+        "ring_of_wealth", "ring_of_fortune", "luck_of_the_dwarves", "hazelmeres_signet_ring",
+    }) do
+        assert(hasLanding(familyID, 2508, 3861, 1), familyID .. " must land in the upstairs throne room")
+        verifyMiscellaniaAccess("item:" .. familyID .. ":miscellania")
+    end
+    verifyMiscellaniaAccess("passage:red:1:ring_of_wealth:miscellania")
+    assert(hasLanding("miscellania_teleport", 2513, 3860, 0),
+        "the separate Miscellania scroll must retain its ground-level landing")
     assert(hasLanding("ferocious_ring", 1738, 5312, 1), "Kuradal must retain the normalized source plane")
     local fremennik
     for _, destination in ipairs(families.ring_of_slaying.destinations) do

@@ -1,6 +1,7 @@
 package.path = "./?.lua;./?/init.lua;" .. package.path
 
 local WorldMapRoute = require("src/world_map_route")
+local MapCoordinates = require("src/world_map_coordinates")
 local Fixture = require("tests/ui_canvas_fixture")
 local canvasAPI = {}
 Fixture.Install(canvasAPI)
@@ -57,9 +58,9 @@ local function validateMesh(canvas, width, height)
     end
 end
 
-local function draw(route, runs, cursor, originX, originZ, units, width, height, expected)
+local function draw(route, runs, cursor, originX, originZ, units, width, height, expected, map)
     local canvas = meshCanvas()
-    WorldMapRoute.Draw(canvas, route, runs, cursor, originX, originZ, units, width, height)
+    WorldMapRoute.Draw(canvas, route, runs, cursor, originX, originZ, units, width, height, map)
     validateMesh(canvas, width, height)
     if #expected == 0 then assert(#canvas.items == 0, "an invisible route must not leave drawables") end
     for _, coords in ipairs(expected) do
@@ -129,6 +130,70 @@ draw(crossing, WorldMapRoute.Build(crossing, { [3] = true }), 1, 3000, 3330, 1, 
 same(WorldMapRoute.Build({ point(3390, 1408), point(3391, 1408),
     point(3392, 1408), point(3393, 1408) }), { 1, 2, 3, 4 },
     "walking across a pasted-area boundary must not draw a line across the surface map")
+
+local prif = MapCoordinates.GetMap("Prifddinas")
+local prifWalk = { point(2150, 3330, 1), point(2151, 3330, 1), point(2152, 3330, 1) }
+same(WorldMapRoute.Build(prifWalk), {}, "the Surface does not render upper-floor walking")
+same(WorldMapRoute.Build(prifWalk, nil, prif), { 1, 3 },
+    "Prifddinas renders base-plane walking in its central region")
+draw(prifWalk, WorldMapRoute.Build(prifWalk, nil, prif), 1, 2149, 3334, 4, 100, 100,
+    { { 4, 16, 12, 16 } }, prif)
+
+for _, z in ipairs({ 3300, 3420 }) do
+    local corner = { point(2109, z, 0), point(2110, z, 0), point(2111, z, 0),
+        point(2112, z, 1), point(2113, z, 1) }
+    local cornerRuns = WorldMapRoute.Build(corner, nil, prif)
+    same(cornerRuns, { 1, 3, 4, 5 },
+        "Prifddinas corner sections select ground floor without bridging the floor boundary")
+    local canvas = meshCanvas()
+    WorldMapRoute.Draw(canvas, corner, cornerRuns, 1, 2108, z + 4, 4, 100, 100, prif)
+    validateMesh(canvas, 100, 100)
+    assert(Fixture.Covers(canvas, 12, 16) and Fixture.Covers(canvas, 16, 16)
+        and not Fixture.Covers(canvas, 14.5, 16) and Fixture.Covers(canvas, 20, 16),
+        "a floor change must leave a gap between the two map-visible runs")
+    same(WorldMapRoute.Build({ point(2110, z, 1), point(2111, z, 1) }, nil, prif), {},
+        "the corner base plane is zero, not one")
+    same(WorldMapRoute.Build({ point(2112, z, 0), point(2113, z, 0) }, nil, prif), {},
+        "the neighboring region base plane is one, not zero")
+end
+same(WorldMapRoute.Build({ point(2302, 3330, 1), point(2303, 3330, 1),
+    point(2304, 3330, 1), point(2305, 3330, 1) }, nil, prif), { 1, 2 },
+    "walking must stop at the east edge of Prifddinas coverage")
+same(WorldMapRoute.Build({ point(2150, 3454, 1), point(2150, 3455, 1),
+    point(2150, 3456, 1) }, nil, prif), { 1, 2 },
+    "walking must stop at the north edge of Prifddinas coverage")
+same(WorldMapRoute.Build({ point(2150, 3263, 1), point(2150, 3264, 1),
+    point(2150, 3265, 1) }, nil, prif), { 2, 3 },
+    "walking must start within the south edge of Prifddinas coverage")
+same(WorldMapRoute.Build({ point(2047, 3330, 1), point(2048, 3330, 1),
+    point(2049, 3330, 1) }, nil, prif), { 2, 3 },
+    "walking must start within the west edge of Prifddinas coverage")
+same(WorldMapRoute.Build({ point(2150, 3330, 1), point(2151, 3330, 1),
+    point(2152, 3330, 2), point(2153, 3330, 1), point(2154, 3330, 1) }, nil, prif),
+    { 1, 2, 4, 5 }, "an upper-floor excursion cannot connect two base-plane stretches")
+same(WorldMapRoute.Build(prifWalk, { [2] = false }, prif), { 2, 3 },
+    "Prifddinas transitions split adjacent tiles just as on the Surface")
+
+do
+    local rounded = {}
+    for x = 2149, 2156 do rounded[#rounded + 1] = point(x, 3330, 1) end
+    for z = 3329, 3322, -1 do rounded[#rounded + 1] = point(2156, z, 1) end
+    local roundedRuns = WorldMapRoute.Build(rounded, nil, prif)
+    local canvas = meshCanvas()
+    WorldMapRoute.Draw(canvas, rounded, roundedRuns, 1, 2148, 3335, 4, 100, 100, prif)
+    validateMesh(canvas, 100, 100)
+    assert(Fixture.Covers(canvas, 4, 20) and Fixture.Covers(canvas, 32, 52)
+        and not Fixture.Covers(canvas, 32, 20), "Prifddinas bends retain endpoints and round their corner")
+    canvas = meshCanvas()
+    WorldMapRoute.Draw(canvas, rounded, roundedRuns, 7, 2148, 3335, 4, 100, 100, prif)
+    validateMesh(canvas, 100, 100)
+    assert(Fixture.Covers(canvas, 28, 20) and not Fixture.Covers(canvas, 20, 20),
+        "Prifddinas route progress trims the same rounded run")
+    local clipped = {}
+    for x = 2148, 2158 do clipped[#clipped + 1] = point(x, 3330, 1) end
+    draw(clipped, WorldMapRoute.Build(clipped, nil, prif), 1, 2150, 3334, 4, 25, 50,
+        { { 2, 16, 23, 16 } }, prif)
+end
 
 do
     local rounded = {}

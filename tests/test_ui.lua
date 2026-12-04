@@ -139,8 +139,48 @@ local function flowHost(height, scrollable)
     return host
 end
 
-ui = { Interfaces = { GetComponent = function() return {} end } }
-id = { Component = { TOPLEVEL_V2__GAME_AREA = 1 } }
+local function overlayComponent(parent)
+    local component = { parent = parent }
+    function component:SetPos(x, y) self.x, self.y = x, y end
+    function component:SetSize(width, height, widthMode, heightMode)
+        self.width = widthMode == 1 and parent.width + width or width
+        self.height = heightMode == 1 and parent.height + height or height
+    end
+    function component:SetAssociatedObject(objectID, ...)
+        assert(select("#", ...) == 0, "item icons must omit the optional native Uint64 quantity")
+        self.associatedObjectID = objectID
+    end
+    return component
+end
+
+ui = {
+    Interfaces = { GetComponent = function() return {} end },
+    Sprite = { new = overlayComponent },
+    Text = { new = overlayComponent },
+    AlignMode = { TOPLEFT = 0, CENTRE = 1 },
+    ObjectQuantityDisplayMode = { NEVER = 0 },
+}
+id = { Component = { TOPLEVEL_V2__GAME_AREA = 1 }, Font = { MUSEO_SANS_13PT_BOLD = 13 } }
+local function overlayTextDimensions(text, wrapWidth)
+    local width, lines = 0, 0
+    for line in (text:gsub("<br>", "\n") .. "\n"):gmatch("(.-)\n") do
+        local lineWidth = #line * 7
+        width = math.max(width, lineWidth)
+        lines = lines + (wrapWidth and math.max(1, math.ceil(lineWidth / wrapWidth)) or 1)
+    end
+    return width, lines * 18
+end
+config = { Font = { MUSEO_SANS_13PT_BOLD = {
+    baseline = 18,
+    GetStringWidth = function(_, text)
+        local width = overlayTextDimensions(text)
+        return width
+    end,
+    GetStringHeightAndLineCount = function(_, text, width)
+        local _, height = overlayTextDimensions(text, width)
+        return height
+    end,
+} } }
 ScreenConvert = {
     Vector3ToScreen = function(position)
         projectedPosition = position
@@ -215,11 +255,20 @@ prettyui = {
             tooltipOptions = options
             tooltip = {
                 root = { alpha = 1 },
+                text = options.text,
                 SetText = function(self, text) self.text = text end,
                 Show = function(self) self.shown = true end,
                 Update = function(self) self.updated = (self.updated or 0) + 1 end,
                 Destroy = function(self) self.destroyed = true end,
             }
+            if options.buildContent then
+                local content = {
+                    width = options.width - options.paddingX * 2,
+                    height = options.height - options.paddingY * 2,
+                }
+                tooltip.contentHeight = content.height
+                tooltip.contentResult = options.buildContent(tooltip, content)
+            end
             return tooltip
         end,
     },
@@ -718,6 +767,50 @@ local function testTransportTooltip()
     assert(instruction.destroyed and view.lodestoneInstruction == nil)
 end
 
+local function testTransportIcons()
+    view:SetTransportInstruction("Use Ring of kinship to Daemonheim", 15707)
+    local itemTooltip = tooltip
+    local content = itemTooltip.contentResult
+    assert(content.icon.associatedObjectID == 15707)
+    assert(content.icon.associatedObjectQuantityMode == ui.ObjectQuantityDisplayMode.NEVER)
+    assert(content.icon.width == 32 and content.icon.height == 32)
+    assert(content.label.x >= content.icon.x + content.icon.width + 8)
+    assert(content.label.width + content.label.x == content.label.parent.width)
+    assert(content.label.content == "Use Ring of kinship to Daemonheim")
+    assert(content.label.maxLines == 0 and content.label.clickthrough and content.icon.clickthrough)
+    view:SetTransportInstruction("Use Ring of kinship to Daemonheim", 15707)
+    assert(tooltip == itemTooltip and not itemTooltip.destroyed, "unchanged instructions must reuse the tooltip")
+    view:SetTransportInstruction("Use Ring of kinship to Daemonheim", 44542)
+    assert(itemTooltip.destroyed and tooltip.contentResult.icon.associatedObjectID == 44542,
+        "an icon change must not leave the previous object displayed")
+    view:SetTransportInstruction("Cast Varrock Teleport", nil, 1001)
+    local spellTooltip = tooltip
+    assert(spellTooltip.contentResult.icon.spriteID == 1001)
+    assert(spellTooltip.contentResult.icon.associatedObjectID == nil)
+    view:SetTransportInstruction("Use Passage of the Abyss\n\nSlot 2: Ring of duelling to Castle Wars", 44542)
+    assert(spellTooltip.destroyed and tooltipOptions.width == 260)
+    assert(tooltip.contentResult.label.content ==
+        "Use Passage of the Abyss<br><br>Slot 2: Ring of duelling to Castle Wars")
+    assert(tooltip.contentResult.label.height >= 4 * 18,
+        "the heading, blank line and wrapped slot details must fit without clipping")
+    view:SetTransportInstruction("Use portal")
+    assert(tooltipOptions.buildContent == nil, "suggestions without an icon must restore plain content")
+    view:SetTransportInstruction("First line\n\nSecond line")
+    assert(tooltip.text == "First line<br><br>Second line",
+        "text-only instruction updates must also preserve paragraph spacing")
+    view:SetLodestoneInstruction("Lumbridge", 1002)
+    assert(tooltip.contentResult.icon.spriteID == 1002)
+    view:ClearLodestoneInstruction()
+    assert(view.lodestoneInstructionObjectID == nil and view.lodestoneInstructionSpriteID == nil)
+    currentPlayerEntity.isValid = false
+    view:SetTransportInstruction("Cast Varrock Teleport", nil, 1001)
+    assert(view.lodestoneInstruction == nil)
+    currentPlayerEntity.isValid = true
+    view:SetPlayerPosition({})
+    assert(tooltip.contentResult.icon.spriteID == 1001, "deferred suggestions must retain their icon")
+    view:ClearLodestoneInstruction()
+end
+
 local function testCalculationIndicator()
     view:SetPathCalculationActive(true)
     for _ = 1, 29 do view:AdvanceLogicTick() end
@@ -833,6 +926,7 @@ testPassageInteractions()
 testCharacterLogout(firstSpecialised, specialisedFamilies)
 testDiagnostics()
 testTransportTooltip()
+testTransportIcons()
 testCalculationIndicator()
 testPlayerMessages()
 testTeardownAndRebuild()

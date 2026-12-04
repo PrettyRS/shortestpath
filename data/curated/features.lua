@@ -2,6 +2,8 @@ return {
     aliases = {
         { "0_19572", "0_15884" },
         { "0_override_moksha_surface_entrance_entrance", "0_27537" },
+        -- DJS's western rim connects through the ring centre to the city.
+        { "1_5079", "1_4942" },
     },
 
     -- Large regions are compiled offline into the ordinary feature raster.

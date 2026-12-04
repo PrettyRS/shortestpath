@@ -277,7 +277,7 @@ function ItemTeleports.GetSources(context)
             local family = entry.family
             local instruction
             if colour then
-                instruction = "Use Passage of the Abyss (" .. colour .. "), slot "
+                instruction = "Use Passage of the Abyss\n\nSlot "
                     .. slot .. ": " .. family.label .. " to " .. destination.name
             else
                 instruction = destination.action .. " " .. family.label .. " to "
@@ -293,6 +293,7 @@ function ItemTeleports.GetSources(context)
                     kind = "Item teleport",
                     name = destination.name,
                     instruction = instruction,
+                    iconObjectID = colour and passageIDs[colour] or family.itemIDs[1],
                     itemTeleportKey = key,
                 },
             }

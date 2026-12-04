@@ -18,7 +18,7 @@ local WorldMap = require("src/world_map")
 local WorldMapInspector = require("src/world_map_inspector")
 local WorldMapDiagnosticFilters = require("src/world_map_diagnostic_filters")
 
-local spellbookDestinations = {}
+local spellbookDestinations = { { name = "Home Teleport" } }
 for _, provider in ipairs({
     StandardSpellbook,
     AncientSpellbook,
@@ -57,6 +57,7 @@ local unlockedLodestones = nil
 local unlockedOrthenDevices = nil
 local orthenUnlockState = "unavailable"
 local castableSpellbookTeleports = {}
+local spellbookSprites = {}
 local spellbookScanTick = 0
 local spellbookScanState = nil
 local itemState = {
@@ -297,6 +298,7 @@ local function updateCharacter()
     unlockedOrthenDevices = nil
     orthenUnlockState = "unavailable"
     castableSpellbookTeleports = {}
+    spellbookSprites = {}
     spellbookScanState = nil
     return true
 end
@@ -327,13 +329,14 @@ local function saveItemTeleportSettings()
 end
 
 local function refreshSpellbookTeleports()
-    local detectedSpells, detectedState =
+    local detectedSpells, detectedState, scanDetails =
         SpellbookScanner.ReadCastable(spellbookDestinations)
     local spellsChanged = false
     if detectedState == "live" and type(detectedSpells) == "table" then
         spellsChanged = not sameUnlocks(
             castableSpellbookTeleports, detectedSpells)
         castableSpellbookTeleports = detectedSpells
+        spellbookSprites = scanDetails.sprites or {}
     end
     spellbookScanState = detectedState
     return spellsChanged
@@ -454,7 +457,7 @@ local function updateTransportInstruction(
         end
         if transition and (transition.transportID or transition.instruction) then
             if transition.kind == "Lodestone teleport" then
-                ui:SetLodestoneInstruction(transition.name)
+                ui:SetLodestoneInstruction(transition.name, transition.iconSpriteID)
             elseif (transition.instructionRadius or transition.interactionRadius)
                 and (not coordinate
                     or coordinate.level ~= transition.originLevel
@@ -465,7 +468,8 @@ local function updateTransportInstruction(
                         or transition.interactionRadius)) then
                 ui:ClearLodestoneInstruction()
             else
-                ui:SetTransportInstruction(transition.instruction or transition.name)
+                ui:SetTransportInstruction(
+                    transition.instruction or transition.name, transition.iconObjectID, transition.iconSpriteID)
             end
             return true
         end
@@ -588,6 +592,7 @@ local function beginRouteSearch(isRetry, reason)
         excludedFairyRingOrigins = rejectedFairyRingOrigins,
         excludedFairyRingDestinations = rejectedFairyRingDestinations,
         availableSpellbookTeleports = castableSpellbookTeleports,
+        spellbookSprites = spellbookSprites,
         -- The distance setting is a preference, not a connectivity rule. If
         -- the walking-only attempt fails, allow the retry to consider all
         -- enabled teleports regardless of straight-line distance.
@@ -1018,6 +1023,7 @@ local function startApiRoute(startCoordinate, targetCoordinate, options, fromPla
         useMagicCarpets = settings.useMagicCarpets,
         availableOrthenDevices = unlockedOrthenDevices or {},
         availableSpellbookTeleports = castableSpellbookTeleports,
+        spellbookSprites = spellbookSprites,
         minimumTeleportDistance = minimumTeleportDistance,
         nearestTargetRadius = TARGET_SNAP_RADIUS,
         linkRequirements = plannerLinkRequirements,

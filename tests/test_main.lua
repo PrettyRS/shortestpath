@@ -17,6 +17,7 @@ local playerMarker
 local blockedTiles = {}
 local forcedOpenTiles = {}
 local lodestoneInstruction
+local instructionObjectID, instructionSpriteID
 local failureMessages = {}
 local destinationReachedCount = 0
 local calculationIndicatorActive = false
@@ -70,14 +71,17 @@ package.loaded["src/ui"] = {
             ShowDestinationReached = function()
                 destinationReachedCount = destinationReachedCount + 1
             end,
-            SetLodestoneInstruction = function(_, name)
+            SetLodestoneInstruction = function(_, name, spriteID)
                 lodestoneInstruction = name
+                instructionObjectID, instructionSpriteID = nil, spriteID
             end,
-            SetTransportInstruction = function(_, name)
+            SetTransportInstruction = function(_, name, objectID, spriteID)
                 lodestoneInstruction = name
+                instructionObjectID, instructionSpriteID = objectID, spriteID
             end,
             ClearLodestoneInstruction = function()
                 lodestoneInstruction = nil
+                instructionObjectID, instructionSpriteID = nil, nil
             end,
             SetPlayerPosition = function(_, coordinate)
                 playerMarker = coordinate
@@ -252,9 +256,11 @@ ui = {
                         for _, name in ipairs({
                             "Camelot Teleport",
                             "Kandarin monastery Teleport",
+                            "Home Teleport",
                         }) do
                             callback({
                                 rgba = 0xFFFFFFFF,
+                                spriteID = 1001,
                                 opConfig = {
                                     opBaseName = name,
                                     GetOpName = function(_, index)
@@ -461,6 +467,8 @@ for _ = 1, 1024 do
 end
 assert(lodestoneInstruction == "Lumbridge",
     "completed API routes should drive anchored teleport instructions")
+assert(instructionSpriteID == 1001 and instructionObjectID == nil,
+    "API lodestone suggestions must retain the scanned Home Teleport icon")
 shortestPath.ClearPath()
 assert(lodestoneInstruction == nil,
     "clearing an API route should clear its teleport instruction")
@@ -653,6 +661,8 @@ for _, transition in pairs(mapTransitions) do
 end
 assert(selectedCamelotTeleport,
     "selecting a route must refresh live spell availability before planning")
+assert(instructionSpriteID == 1001 and instructionObjectID == nil,
+    "native spell suggestions must retain their spellbook sprite")
 clearNativeRouteViaMapButton()
 callbacks.onLodestonesChanged(false)
 callbacks.onSpellbookTeleportsChanged(false)
@@ -1607,10 +1617,14 @@ do
     selectDestination(coordinate(2442, 3098, 0))
     tick()
     assert(lodestoneInstruction == "Use Ring of duelling to Castle Wars")
+    assert(instructionObjectID == 2566 and instructionSpriteID == nil,
+        "native item suggestions must retain the jewellery object sprite")
     backpack = { slot(44542) }
     callbacks.onPassageSlotChanged(1, 2, "ring_of_duelling")
     changed(); tick()
-    assert(lodestoneInstruction == "Use Passage of the Abyss (red), slot 2: Ring of duelling to Castle Wars")
+    assert(lodestoneInstruction == "Use Passage of the Abyss\n\nSlot 2: Ring of duelling to Castle Wars")
+    assert(instructionObjectID == 44542 and instructionSpriteID == nil,
+        "Passage suggestions must show the Passage object rather than its stored jewellery")
     assert(callbacks.onPassageSlotChanged(1, 3, "ring_of_duelling") == false)
     assert(callbacks.getItemTeleportSettings().passages[1].slots[2] == "ring_of_duelling"
         and callbacks.getItemTeleportSettings().passages[1].slots[3] == "")
