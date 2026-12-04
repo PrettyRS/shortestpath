@@ -4,6 +4,8 @@ Inspector.__index = Inspector
 local diagnosticFilters = require("src/world_map_diagnostic_filters")
 local POITracker = require("src/world_map_poi_tracker")
 local POIDefinitions = require("src/world_map_element_inspector")
+local Coordinates = require("src/coordinates")
+local MapCoordinates = require("src/world_map_coordinates")
 local defaultFilters = {}
 for _, filter in ipairs(diagnosticFilters) do defaultFilters[filter.key] = filter.default end
 
@@ -306,6 +308,7 @@ function Inspector:_QueryPOISprites()
 end
 
 function Inspector:FindPOISprites(onStatus)
+    self.targetMeasurement = nil
     self:_FinishPOIs("sprite-query-mode")
     self:_StopSpriteQuery("restarted")
     self.active, self.mapSeen = false, false
@@ -316,6 +319,7 @@ function Inspector:FindPOISprites(onStatus)
 end
 
 function Inspector:FindPOIDefinitions(onStatus)
+    self.targetMeasurement = nil
     self:_FinishPOIs("definition-query-mode")
     self:_StopSpriteQuery("definition-query-mode")
     self.active, self.mapSeen = false, false
@@ -391,6 +395,7 @@ function Inspector:_BeginPOIs()
 end
 
 function Inspector:TrackPOIs(onStatus)
+    self.targetMeasurement = nil
     self:_StopSpriteQuery("tracking-mode")
     self:_FinishPOIs("restarted")
     self.active, self.mapSeen = false, false
@@ -400,6 +405,73 @@ function Inspector:TrackPOIs(onStatus)
     if onStatus then
         onStatus("POI tracking armed. Open the map, wait for it to settle, then press Ctrl+Shift+F8 for the baseline.")
     end
+end
+
+local function validTile(coordinate)
+    if not coordinate or (type(coordinate) ~= "table" and type(coordinate) ~= "userdata") then return false end
+    local x, z, level = coordinate.x, coordinate.z, coordinate.level
+    return type(x) == "number" and type(z) == "number" and type(level) == "number"
+        and math.tointeger(x) ~= nil and math.tointeger(z) ~= nil and math.tointeger(level) ~= nil
+        and x >= Coordinates.MIN_WORLD_COORDINATE and x <= Coordinates.MAX_WORLD_COORDINATE
+        and z >= Coordinates.MIN_WORLD_COORDINATE and z <= Coordinates.MAX_WORLD_COORDINATE
+        and level >= 0 and level <= 3
+end
+
+function Inspector:MeasureTargeting(onStatus, getPlayerTile)
+    self:_FinishPOIs("target-measurement-mode")
+    self:_StopSpriteQuery("target-measurement-mode")
+    self.active, self.mapSeen = false, false
+    self.targetMeasurement = { onStatus = onStatus, getPlayerTile = getPlayerTile, selections = 0 }
+    onStatus("Target measurement armed. Select a map destination, then close the map, stand on the tile you intended, "
+        .. "and press Ctrl+Shift+F8.")
+end
+
+function Inspector:RecordDestination(coordinate)
+    local measurement = self.targetMeasurement
+    if not measurement then return end
+    -- Retain the pick, not a planner-adjusted endpoint or a native coordinate wrapper.
+    measurement.selected = { x = coordinate.x, z = coordinate.z, level = coordinate.level }
+    measurement.selections = measurement.selections + 1
+    measurement.diagnostic = self.getSelectorDiagnostic and self.getSelectorDiagnostic(true, true) or ""
+    measurement.onStatus("Map destination saved. Close the map and walk to the tile you meant, not the route endpoint. "
+        .. "Stand there and press Ctrl+Shift+F8.")
+end
+
+function Inspector:_CaptureIntendedTile()
+    local measurement = self.targetMeasurement
+    local selected = measurement.selected
+    if not selected then
+        measurement.onStatus("Select a map destination first, then stand on the intended tile and press Ctrl+Shift+F8.")
+        return
+    end
+    local intended, physical = measurement.getPlayerTile()
+    if not validTile(intended) then
+        measurement.onStatus("Player/source tile unavailable. Wait until logged in and world mapping is ready, "
+            .. "then press Ctrl+Shift+F8 again.")
+        return
+    end
+    local selectedX, selectedZ = MapCoordinates.ToSurface(selected.x, selected.z)
+    local intendedX, intendedZ = MapCoordinates.ToSurface(intended.x, intended.z)
+    local dx, dz = intendedX - selectedX, intendedZ - selectedZ
+    local sameLevel = intended.level == selected.level
+    emit("target-compare BEGIN selection=%d coordinates=(x,z,level) delta=intended-minus-selected",
+        measurement.selections)
+    emit("target-compare selected source=(%d,%d,%d) display=(%d,%d,%d)",
+        selected.x, selected.z, selected.level, selectedX, selectedZ, selected.level)
+    emit("target-compare intended source=(%d,%d,%d) display=(%d,%d,%d)",
+        intended.x, intended.z, intended.level, intendedX, intendedZ, intended.level)
+    if validTile(physical) then
+        emit("target-compare player physical=(%d,%d,%d)", physical.x, physical.z, physical.level)
+    end
+    emit("target-compare delta source=(%+d,%+d,%+d) display=(%+d,%+d) sameLevel=%s",
+        intended.x - selected.x, intended.z - selected.z, intended.level - selected.level, dx, dz,
+        tostring(sameLevel))
+    for line in measurement.diagnostic:gmatch("[^\r\n]+") do emit("target-compare dispatch %s", line) end
+    emit("target-compare END")
+    self.targetMeasurement = nil
+    measurement.onStatus(string.format(
+        "Target comparison captured: east %+d, north %+d tiles%s. Copy the target-compare console lines.",
+        dx, dz, sameLevel and "" or "; different levels, not a map-offset calibration"))
 end
 
 function Inspector.new(onCaptured, onStopped, getSelectorDiagnostic, getFilter)
@@ -413,6 +485,10 @@ function Inspector.new(onCaptured, onStopped, getSelectorDiagnostic, getFilter)
     end)
     Event.KeyDown.Subscribe(KEY_EVENT_ID, function(event)
         if event.gameKey ~= GameKey.F8 or event.isRepeat or event.modifiers ~= CAPTURE_MODIFIERS then return end
+        if self.targetMeasurement then
+            self:_CaptureIntendedTile()
+            return
+        end
         if self.spriteQuery then
             if mapOpen() then
                 self.spriteQueryMapSeen = true
@@ -440,6 +516,7 @@ function Inspector.new(onCaptured, onStopped, getSelectorDiagnostic, getFilter)
         end
     end)
     Event.Logic.Subscribe(LIFECYCLE_EVENT_ID, function(event)
+        if self.targetMeasurement then return end
         if self.spriteQuery then
             if mapOpen() then
                 self.spriteQueryMapSeen = true
@@ -462,6 +539,7 @@ function Inspector.new(onCaptured, onStopped, getSelectorDiagnostic, getFilter)
 end
 
 function Inspector:Arm()
+    self.targetMeasurement = nil
     self:_StopSpriteQuery("snapshot-mode")
     self:_FinishPOIs("snapshot-mode")
     self.active = true
@@ -470,6 +548,7 @@ function Inspector:Arm()
 end
 
 function Inspector:Destroy()
+    self.targetMeasurement = nil
     self.active = false
     self.mapSeen = false
     self.poiTracker, self.poiStatus = nil, nil

@@ -360,6 +360,13 @@ function RoutefinderUI:MountSettings(settingsPanel)
         self.callbacks.onInspectWorldMapMenu()
     end)
     self.menuInspectionText = diagnostics:AddText(self.menuInspectionStatus)
+    diagnostics:AddSimpleButton("Measure map targeting", function()
+        local callback = self.callbacks.onMeasureMapTargeting
+        if callback then callback() end
+    end)
+    diagnostics:AddText("Arm measurement before selecting a map destination. Then close the map and walk to the tile "
+        .. "you intended, not the route endpoint. Stand there and press Ctrl+Shift+F8 to log the difference. "
+        .. "The sample survives route clearing; another diagnostic cancels measurement.")
     diagnostics:AddSimpleButton("Find POI sprites", function()
         local callback = self.callbacks.onFindPOISprites
         if callback then callback() end
@@ -385,7 +392,7 @@ function RoutefinderUI:MountSettings(settingsPanel)
     diagnostics:AddText("Toggle one POI type, then pan. Sampling stops after 15 seconds; "
         .. "press Ctrl+Shift+F8 again to finish early.")
     diagnostics:AddText("Map-area changes are logged; player pin and outside-map changes are summarized separately.")
-    diagnostics:AddText("Snapshot filters affect captures, not explicit POI definition/sprite queries or tracking; "
+    diagnostics:AddText("Snapshot filters affect captures, not targeting measurements or explicit POI queries/tracking; "
         .. "BEGIN/END headers are always retained.")
     self.diagnosticFilterToggles = {}
     for _, filter in ipairs(WorldMapDiagnosticFilters) do

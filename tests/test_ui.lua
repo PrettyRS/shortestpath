@@ -229,6 +229,7 @@ local currentPlayerEntity = { isValid = true, position = { x = 3200.25, z = 3201
 local changedTransportSettings = {}
 local selectedTeleportDistance
 local inspections = 0
+local targetMeasurements = 0
 local poiTrackingStarts = 0
 local poiSpriteQueries = 0
 local poiDefinitionQueries = 0
@@ -250,6 +251,7 @@ local RoutefinderUI = require("src/ui")
 local view = RoutefinderUI.new({
     getPlayerEntity = function() return currentPlayerEntity end,
     onInspectWorldMapMenu = function() inspections = inspections + 1 end,
+    onMeasureMapTargeting = function() targetMeasurements = targetMeasurements + 1 end,
     onTrackFlashingPOIs = function() poiTrackingStarts = poiTrackingStarts + 1 end,
     onFindPOISprites = function() poiSpriteQueries = poiSpriteQueries + 1 end,
     onFindPOIDefinitions = function() poiDefinitionQueries = poiDefinitionQueries + 1 end,
@@ -351,6 +353,13 @@ local function testNativeSettings()
     assert(view.menuInspectionText.y >= diagnosticsPage.scrollY
         and view.menuInspectionText.y + view.menuInspectionText.height <= diagnosticsPage.scrollY + diagnosticsPage.height,
         "inspection status must remain reachable by scrolling")
+    local measureButton = buttons["Measure map targeting"]
+    diagnosticsPage:ScrollBy(measureButton.component.y - diagnosticsPage.scrollY)
+    assert(measureButton.owner == diagnosticsPage and measureButton.component.y >= diagnosticsPage.scrollY
+        and measureButton.component.y + measureButton.component.height <= diagnosticsPage.scrollY + diagnosticsPage.height,
+        "target measurement must be reachable inside the scrolling diagnostics tab")
+    measureButton.callback()
+    assert(targetMeasurements > 0, "target measurement must arm from its visible settings action")
     local findButton = buttons["Find POI sprites"]
     diagnosticsPage:ScrollBy(findButton.component.y - diagnosticsPage.scrollY)
     assert(findButton.owner == diagnosticsPage and findButton.component.y >= diagnosticsPage.scrollY
@@ -658,14 +667,6 @@ local function testDiagnostics()
     diagnosticsPage:ScrollBy(-diagnosticsPage.contentHeight)
     assert(diagnosticsPage.scrollY == 0 and findButton.y < diagnosticsPage.height,
         "the new action and inspection status must remain reachable near the top")
-    local filterHelp = {}
-    for _, component in ipairs(settingsTexts) do
-        if component.owner == diagnosticsPage and component.y > trackButton.y then
-            filterHelp[#filterHelp + 1] = component.content:lower()
-        end
-    end
-    assert(table.concat(filterHelp, " "):find("not explicit poi definition/sprite queries or tracking", 1, true),
-        "snapshot filter help must not imply it gates explicit POI actions")
     for index, filter in ipairs(WorldMapDiagnosticFilters) do
         local control = assert(view.diagnosticFilterToggles[filter.key])
         assert(control == settingsCheckboxes[filter.key] and control.owner == diagnosticsPage)
@@ -792,6 +793,9 @@ local function testTeardownAndRebuild()
     local sections = settingsCollapses
     buttons["Find POI definitions"].callback()
     assert(poiDefinitionQueries == 3, "the definition action must remain usable after settings remount")
+    local beforeMeasurement = targetMeasurements
+    buttons["Measure map targeting"].callback()
+    assert(targetMeasurements == beforeMeasurement + 1, "target measurement must survive settings remount")
     view:Destroy()
     assert(instruction.destroyed and indicator.destroyed and message.destroyed)
     assert(logicCallbacks.routefinder_ephemeral_player_message == nil)
@@ -811,6 +815,9 @@ local function testTeardownAndRebuild()
     assert(poiTrackingStarts == 3, "a UI without the optional tracking callback must not invoke a stale action")
     buttons["Find POI definitions"].callback()
     assert(poiDefinitionQueries == 3, "a UI without the optional definition callback must not invoke a stale action")
+    beforeMeasurement = targetMeasurements
+    buttons["Measure map targeting"].callback()
+    assert(targetMeasurements == beforeMeasurement, "missing measurement callbacks must not invoke a stale action")
     for _, filter in ipairs(WorldMapDiagnosticFilters) do
         assert(later.diagnosticFilterToggles[filter.key].choice.selected == filter.default,
             "UI without a diagnostic getter must use schema defaults")

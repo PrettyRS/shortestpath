@@ -22,6 +22,7 @@ local INPUT_ID = "shortestpath_world_map_input"
 local FOCUS_ID = "shortestpath_world_map_focus"
 local TRACE_LIMIT = 16
 local TRACE_SETTLE_FRAMES = 8
+local DEFAULT_SURFACE_X, DEFAULT_SURFACE_Z, DEFAULT_SURFACE_ZOOM = 3231, 3229, 75
 
 local surface
 
@@ -87,14 +88,15 @@ end
 local function traceText(sample)
     return string.format(
         "trace phase=%s frame=%d source=%s:%s inputUI=(%s,%s) mouseUI=(%s,%s) pinUI=(%s,%s) arrow=%s "
-            .. "player=(%s,%s,%s) zoom=%s estimateOrigin=(%s,%s) units=%s errorUI=(%s,%s)",
+            .. "player=(%s,%s,%s) zoom=%s estimateOrigin=(%s,%s) units=%s errorUI=(%s,%s) mode=%s",
         sample.phase, sample.frame, tostring(sample.interfaceID), tostring(sample.staticID),
         diagnosticNumber(sample.inputX), diagnosticNumber(sample.inputY),
         diagnosticNumber(sample.mouseX), diagnosticNumber(sample.mouseY),
         diagnosticNumber(sample.pinX), diagnosticNumber(sample.pinY), tostring(sample.arrow),
         diagnosticNumber(sample.playerX), diagnosticNumber(sample.playerZ), diagnosticNumber(sample.playerLevel),
         diagnosticNumber(sample.zoom), diagnosticNumber(sample.mapX), diagnosticNumber(sample.mapZ),
-        diagnosticNumber(sample.units), diagnosticNumber(sample.errorX), diagnosticNumber(sample.errorY))
+        diagnosticNumber(sample.units), diagnosticNumber(sample.errorX), diagnosticNumber(sample.errorY),
+        tostring(sample.mode))
 end
 
 surface = function()
@@ -196,6 +198,7 @@ function WorldMap:_RecordTrace(phase, sourceID, x, y, restart, source)
     end
     sample.pinX, sample.pinY, sample.arrow = self.pinX, self.pinY, self.arrow == true
     sample.zoom, sample.mapX, sample.mapZ, sample.units = zoom, self.mapX, self.mapZ, self.mapUnits
+    sample.mode = self.projectionMode
     if phase ~= "frame" then self.traceTicks = TRACE_SETTLE_FRAMES end
 end
 
@@ -206,8 +209,21 @@ function WorldMap:_ResetProjection(reason)
     self.panX, self.panY, self.panStartX, self.panStartY = nil, nil, nil, nil
     self.panBaseMotionX, self.panBaseMotionY = nil, nil
     self.tracked = false
+    self.defaultProjection = false
+    self.defaultCanvasX, self.defaultCanvasY = nil, nil
+    self.defaultCanvasWidth, self.defaultCanvasHeight = nil, nil
     self.projectionMode = "unavailable"
     self.projectionReason = reason
+end
+
+local function rebaseProjection(self, mapX, mapZ, units)
+    self.mapX, self.mapZ, self.mapUnits = mapX, mapZ, units
+    self.mapAnchorX, self.mapAnchorZ = mapX, mapZ
+    self.mapMotionX, self.mapMotionY = 0, 0
+    if self.panX then
+        self.panStartX, self.panStartY = self.panX, self.panY
+        self.panBaseMotionX, self.panBaseMotionY = 0, 0
+    end
 end
 
 function WorldMap:_Detach(cleanupLive)
@@ -269,7 +285,7 @@ function WorldMap:_Sync(bind)
             subscribeInput(self, canvas, CANVAS_ID, self.hookEpoch)
         end
     end
-    self:_UpdateProjection(interface, viewport)
+    self:_UpdateProjection(interface, viewport, entering)
     self.hoverSinceProjection = false
     self:_RenderPath(viewport)
     if bind and self.traceInitial then
@@ -323,7 +339,7 @@ function WorldMap:_FindPin(component)
     return true
 end
 
-function WorldMap:_UpdateProjection(interface, viewport)
+function WorldMap:_UpdateProjection(interface, viewport, initial)
     local player, zoom, focus = mapVariables()
     if not validPlayer(player) or type(zoom) ~= "number" or zoom <= 0
         or zoom == math.huge or zoom ~= zoom then
@@ -347,12 +363,11 @@ function WorldMap:_UpdateProjection(interface, viewport)
 
     local previousPinX, previousPinY = self.pinX, self.pinY
     self.pinX, self.pinY, self.arrow = nil, nil, false
+    local oldMapX, oldMapZ = self.nativeMapX or self.mapX, self.nativeMapZ or self.mapZ
+    local oldUnits = self.mapUnits
     local pin = interface:GetComponent(PLAYER_PIN_STATIC_ID)
-    if not pin or not pin.visibleGlobal or pin.type ~= ui.ComponentType.LAYER then
-        self:_ResetProjection("player pin layer unavailable")
-        return
-    end
-    pin:IterateDynamicComponents(self.findPin)
+    local pinLayerAvailable = pin and pin.visibleGlobal and pin.type == ui.ComponentType.LAYER
+    if pinLayerAvailable then pin:IterateDynamicComponents(self.findPin) end
     if previousPinX and self.pinX and (previousPinX ~= self.pinX or previousPinY ~= self.pinY)
         and not self.hoverSinceProjection and not self.panX and not self.tracked
         and self.mapUnits == (zoom == 37 and 1.5 or zoom / 25) then
@@ -362,36 +377,77 @@ function WorldMap:_UpdateProjection(interface, viewport)
     -- Native scale: 100% is four UI units per tile.
     -- https://runescape.wiki/w/World_map#Zooming
     local units = zoom == 37 and 1.5 or zoom / 25
-    if self.mapUnits and units ~= self.mapUnits then
-        if self.traceInitial then self:_RecordTrace("zoom-change") end
-        -- A zoom also animates the native map center after the percentage has
-        -- changed. Neither the pointer nor the canvas center predicts that
-        -- translation. Require a real anchor instead of inventing a pivot.
-        self:_ResetProjection("zoom changed without a verified anchor; recenter player")
-        if not visiblePin then return end
+    local useDefault = not visiblePin and initial and zoom == DEFAULT_SURFACE_ZOOM and Player.IsAvailable()
+    local canvas, canvasOrigin
+    if not visiblePin and (self.defaultProjection or useDefault) then
+        canvas = ui.Interfaces:GetComponent(CANVAS_ID)
+        if not canvas or canvas.type ~= ui.ComponentType.LAYER
+            or canvas.categoryID ~= -1 or canvas.dynamicID ~= -1
+            or not canvas.visibleGlobal or canvas.width <= 0 or canvas.height <= 0 then
+            self:_ResetProjection("native map canvas unavailable; recenter player")
+            return
+        end
+        canvasOrigin = canvas.xyGlobal
+        if self.defaultProjection and (self.defaultCanvasX ~= canvasOrigin.x
+            or self.defaultCanvasY ~= canvasOrigin.y or self.defaultCanvasWidth ~= canvas.width
+            or self.defaultCanvasHeight ~= canvas.height) then
+            self:_ResetProjection("native map canvas geometry changed; recenter player")
+            return
+        end
     end
     self.nativeMapX, self.nativeMapZ = nil, nil
     if visiblePin then
         local playerX, playerZ = MapCoordinates.ToSurface(player.x, player.z)
         self.nativeMapX = playerX - self.pinX / units
         self.nativeMapZ = playerZ + self.pinY / units
+    elseif useDefault then
+        -- Assume the default focus is centred on the drawing canvas, not the
+        -- hover rectangle clipped by the legend. This is not a measured anchor.
+        local cx, cy = canvasOrigin.x + canvas.width / 2, canvasOrigin.y + canvas.height / 2
+        self.defaultCanvasX, self.defaultCanvasY = canvasOrigin.x, canvasOrigin.y
+        self.defaultCanvasWidth, self.defaultCanvasHeight = canvas.width, canvas.height
+        rebaseProjection(self, DEFAULT_SURFACE_X - cx / units, DEFAULT_SURFACE_Z + cy / units, units)
+        self.defaultProjection, self.tracked = true, true
+        self.projectionMode, self.projectionReason = "approximate", nil
+        self:_RecordTrace("default-center", nil, nil, nil, true)
+        return
+    end
+    if not pinLayerAvailable and not self.defaultProjection then
+        self:_ResetProjection("player pin layer unavailable")
+        return
+    end
+    if visiblePin and not self.panX and self.tracked and self.traceInitial then
+        -- Measure the prediction before any scale or pin correction rebases it.
+        self:_RecordTrace("anchor")
+    end
+    if oldUnits and units ~= oldUnits then
+        if visiblePin then
+            if self.traceInitial then self:_RecordTrace("zoom-change") end
+            rebaseProjection(self, self.nativeMapX, self.nativeMapZ, units)
+            self.defaultProjection = false
+        elseif oldMapX and (self.arrow or self.pinX or self.defaultProjection) then
+            if not self.traceInitial then self:_RecordTrace("zoom-start", nil, nil, nil, true) end
+            -- Heuristic only: native translation after zoom is unobservable.
+            local cx, cy = origin.x + viewport.width / 2, origin.y + viewport.height / 2
+            rebaseProjection(self, oldMapX + cx / oldUnits - cx / units,
+                oldMapZ - cy / oldUnits + cy / units, units)
+            self.tracked = true
+            self.projectionMode, self.projectionReason = "approximate", nil
+            self:_RecordTrace("zoom-estimate")
+        end
     end
     if visiblePin and not self.panX then
-        -- Preserve the prediction error before the real pin corrects it.
-        if self.tracked and self.traceInitial then self:_RecordTrace("anchor") end
-        self.mapX, self.mapZ = self.nativeMapX, self.nativeMapZ
-        self.mapAnchorX, self.mapAnchorZ = self.mapX, self.mapZ
-        self.mapMotionX, self.mapMotionY = 0, 0
-        self.mapUnits = units
-        self.tracked = false
+        rebaseProjection(self, self.nativeMapX, self.nativeMapZ, units)
+        self.defaultProjection, self.tracked = false, false
         self.projectionMode, self.projectionReason = "pin", nil
         return
     end
-    if not self.mapX or (not visiblePin and not (self.arrow and self.tracked)) then
+    if not self.mapX or (not visiblePin and not (self.arrow or self.pinX or self.defaultProjection)) then
         self:_ResetProjection("no tracked map calibration; recenter player")
         return
     end
-    self.projectionMode, self.projectionReason = visiblePin and "pin" or "tracked", nil
+    if not visiblePin then self.tracked = true end
+    self.projectionMode, self.projectionReason = visiblePin and "pin" or "approximate", nil
 end
 
 function WorldMap:_PanStart(sourceID, x, y)
@@ -487,11 +543,16 @@ function WorldMap:_Target()
         or targetZ < Coordinates.MIN_WORLD_COORDINATE or targetZ > Coordinates.MAX_WORLD_COORDINATE then
         return self:_Unavailable("projected tile outside world bounds")
     end
-    if targetX ~= self.cachedX or targetZ ~= self.cachedZ then
+    local tileChanged = targetX ~= self.cachedX or targetZ ~= self.cachedZ
+    if tileChanged then
         self.cachedX, self.cachedZ = targetX, targetZ
         local sourceX, sourceZ = MapCoordinates.ToSource(targetX, targetZ)
         self.cachedCoordinate = Coordinates.FromAbsolute(sourceX, sourceZ, 0)
-        self.cachedLabel = string.format("Set Shortest Path destination (%d, %d)", targetX, targetZ)
+    end
+    if tileChanged or self.cachedProjectionMode ~= self.projectionMode then
+        self.cachedProjectionMode = self.projectionMode
+        self.cachedLabel = string.format("Set Shortest Path destination (%d, %d)%s", targetX, targetZ,
+            self.projectionMode == "approximate" and " [approximate]" or "")
     end
     return self.cachedCoordinate
 end
@@ -524,7 +585,7 @@ function WorldMap:_Menu(event)
     end
     local coordinate = self:_Target()
     if not coordinate then return end
-    self.reason = "ready"
+    self.reason = self.projectionMode == "approximate" and "ready (approximate)" or "ready"
     menu:Add(self.cachedLabel, selectDestination, self, coordinate, self.generation)
     menu:Swap(count, count + 1)
 end
@@ -536,12 +597,15 @@ function WorldMap:GetDiagnostic(includeStatus, includeTrace)
     if includeStatus then
         local _, viewport = surface()
         lines[1] = string.format(
-            "menuEvents=%d mapMenuEvents=%d hoverEvents=%d entries=%s reason=%s enabled=%s mouseOver=%s clickthrough=%s scale=(%s,%s) projection=%s panEvents=%d zoomEvents=%d",
+            "menuEvents=%d mapMenuEvents=%d hoverEvents=%d entries=%s reason=%s enabled=%s mouseOver=%s clickthrough=%s scale=(%s,%s) projection=%s panEvents=%d zoomEvents=%d origin=(%s,%s) units=%s zoomPivot=viewport-center calibration=%s",
             self.menuEvents, self.mapMenuEvents, self.hoverEvents, tostring(self.lastEntryCount),
             self.reason or "no menu-ready event", tostring(viewport and viewport.enabled),
             tostring(viewport and viewport.isMouseOver), tostring(viewport and viewport.clickthrough),
             tostring(self.scaleX), tostring(self.scaleY), self.projectionMode or "unavailable",
-            self.panEvents, self.zoomEvents)
+            self.panEvents, self.zoomEvents,
+            diagnosticNumber(self.nativeMapX or self.mapX), diagnosticNumber(self.nativeMapZ or self.mapZ),
+            diagnosticNumber(self.mapUnits),
+            not self.mapX and "unavailable" or self.defaultProjection and "default-canvas-center" or "player-pin")
     end
     if includeTrace then
         if self.traceInitial then lines[#lines + 1] = traceText(self.traceInitial) end

@@ -747,6 +747,14 @@ ui = RoutefinderUI.new({
         menuInspector:Arm()
         ui:SetMenuInspectionStatus("Open the map and press Ctrl+Shift+F8 to capture the selected diagnostic sections. Pan/zoom and press again. Close the map to stop.")
     end,
+    onMeasureMapTargeting = function()
+        menuInspector:MeasureTargeting(function(message) ui:SetMenuInspectionStatus(message) end, function()
+            local player = playerEntity()
+            if not player or not World.IsAvailable() then return nil end
+            local coordinate, mappingReady = sourceWorldCoordinate(player.coordGrid)
+            return mappingReady and coordinate or nil, player.coordGrid
+        end)
+    end,
     onFindPOISprites = function()
         menuInspector:FindPOISprites(function(message) ui:SetMenuInspectionStatus(message) end)
     end,
@@ -851,7 +859,10 @@ ui = RoutefinderUI.new({
     getPlayerEntity = playerEntity,
 })
 
-worldMap = WorldMap.new(findRoute)
+worldMap = WorldMap.new(function(coordinate)
+    menuInspector:RecordDestination(coordinate)
+    findRoute(coordinate)
+end)
 worldMapMenu = WorldMapMenu.new(clearRoute, function() return destination ~= nil end)
 
 menuInspector = WorldMapInspector.new(function(index)

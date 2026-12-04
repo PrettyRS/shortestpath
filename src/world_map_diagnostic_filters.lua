@@ -27,12 +27,12 @@ return {
         key = "mapDiagnosticProjection",
         label = "Projection status",
         default = false,
-        tooltip = "Current player and mouse positions, map calibration state, and availability reasons.",
+        tooltip = "Pin calibration, approximate targeting, mouse scaling, and availability reasons.",
     },
     {
         key = "mapDiagnosticTrace",
         label = "Pan and zoom motion traces",
         default = false,
-        tooltip = "Recorded input gestures, native pin movement, and calibration measurements.",
+        tooltip = "Recorded input gestures, pin corrections, and viewport-centre zoom estimates.",
     },
 }

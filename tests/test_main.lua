@@ -1454,6 +1454,60 @@ do
         "tracking, closing, and restarting must not change routing or start normal captures")
 end
 
+-- Target measurement freezes the selected tile before routing, then captures
+-- actual standing coordinates without requiring an open map or another menu.
+do
+    local savedPlayer, savedRouteEnd = player, routeEnd
+    local savedRegion, savedOffsetX, savedOffsetZ = regionMode, regionOffsetX, regionOffsetZ
+    player, routeEnd = coordinate(100, 100, 0), nil
+    callbacks.onMeasureMapTargeting()
+    selectDestination(coordinate(110, 100, 0))
+    finishNativeSearch()
+    clearNativeRouteViaMapButton()
+    player, routeEnd = coordinate(120, 112, 0), coordinate(200, 200, 0)
+    mapViewport.visibleGlobal = false
+    local queries, viewportQueries = collisionQueries, mapViewportQueries
+    menuInspectionLogs = {}
+    eventCallbacks.shortestpath_inspect_world_map_lifecycle()
+    eventCallbacks.shortestpath_inspect_world_map_key({
+        gameKey = GameKey.F8, modifiers = 3, isRepeat = false,
+    })
+    local output = table.concat(menuInspectionLogs, "\n")
+    assert(output:find("selected source=(110,100,0)", 1, true)
+        and output:find("intended source=(120,112,0)", 1, true)
+        and output:find("delta source=(+10,+12,+0) display=(+10,+12)", 1, true)
+        and not output:find("intended source=(200,200,0)", 1, true)
+        and menuInspectionStatus:find("Target comparison captured", 1, true),
+        "the intended tile must use the standing player, not routeEnd or a cleared destination")
+    assert(collisionQueries == queries and mapViewportQueries == viewportQueries
+        and mapDestination == nil and destinationArrow == nil,
+        "comparison must not reopen the map, restart routing or restore cleared visuals")
+
+    callbacks.onMeasureMapTargeting()
+    selectDestination(coordinate(3504, 1502, 0))
+    clearNativeRouteViaMapButton()
+    regionMode, regionOffsetX, regionOffsetZ = true, 512, 512
+    player, routeEnd = coordinate(4026, 2026, 0), coordinate(4100, 2100, 0)
+    local available = World.IsAvailable
+    World.IsAvailable = function() return false end
+    menuInspectionLogs = {}
+    eventCallbacks.shortestpath_inspect_world_map_key({
+        gameKey = GameKey.F8, modifiers = 3, isRepeat = false,
+    })
+    assert(#menuInspectionLogs == 0 and menuInspectionStatus:find("unavailable", 1, true))
+    World.IsAvailable = available
+    eventCallbacks.shortestpath_inspect_world_map_key({
+        gameKey = GameKey.F8, modifiers = 3, isRepeat = false,
+    })
+    output = table.concat(menuInspectionLogs, "\n")
+    assert(output:find("intended source=(3514,1514,0) display=(4218,3306,0)", 1, true)
+        and output:find("player physical=(4026,2026,0)", 1, true)
+        and output:find("delta source=(+10,+12,+0) display=(+10,+12)", 1, true),
+        "region-mapped player tiles must compare against the original source-space selection")
+    player, routeEnd = savedPlayer, savedRouteEnd
+    regionMode, regionOffsetX, regionOffsetZ = savedRegion, savedOffsetX, savedOffsetZ
+end
+
 selectDestination(coordinate(109, 100, 0))
 finishNativeSearch()
 
