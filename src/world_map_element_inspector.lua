@@ -1,12 +1,14 @@
 local Inspector = {}
 
 local SPRITES = require("src/world_map_poi_sprites")
-local PREFIX = "[ShortestPath map inspect] "
+local Probe = require("src/world_map_probe")
 local MAX_DEFINITIONS, MAX_REPORTED = 8192, 64
 local MAX_TEXT_BYTES = 80
 local KNOWN_IDS = { 526, 536 }
 local KNOWN = {}
-for _, elementID in ipairs(KNOWN_IDS) do KNOWN[elementID] = true end
+for _, elementID in ipairs(KNOWN_IDS) do
+    KNOWN[elementID] = true
+end
 
 local function quoted(value)
     if value == nil then return "nil" end
@@ -21,12 +23,21 @@ local function number(value)
 end
 
 local function summaryLine(result)
-    log(PREFIX .. string.format(
+    Probe.Emit(
         "poi-definition-summary visited=%d matchedScanned=%d matches=%s reported=%d limit=%s outputLimit=%s coordinates=not-exposed source=config-definitions-only knownLookups=%d knownFound=%d knownMissing=%s criteria=known-id,bank-shop-store-name,supplied-sprite visibility=unclassified pairsFound=%d pairsReported=%d counterparts=%d pairing=exact-name-_RS3",
-        result.visited, result.matchedScanned, result.matches == nil and "unavailable" or tostring(result.matches),
-        result.reported, result.limit, result.outputLimit,
-        result.knownLookups, result.knownFound, result.knownMissing,
-        result.pairsFound, result.pairsReported, result.counterparts))
+        result.visited,
+        result.matchedScanned,
+        result.matches == nil and "unavailable" or tostring(result.matches),
+        result.reported,
+        result.limit,
+        result.outputLimit,
+        result.knownLookups,
+        result.knownFound,
+        result.knownMissing,
+        result.pairsFound,
+        result.pairsReported,
+        result.counterparts
+    )
 end
 
 local function excluded(folded)
@@ -57,8 +68,11 @@ end
 local function indexName(names, elementID, folded)
     if not folded or folded == "" then return end
     local previous = names[folded]
-    if previous == nil then names[folded] = elementID
-    elseif previous ~= elementID then names[folded] = false end
+    if previous == nil then
+        names[folded] = elementID
+    elseif previous ~= elementID then
+        names[folded] = false
+    end
 end
 
 local function candidate(elementID, element)
@@ -67,9 +81,14 @@ local function candidate(elementID, element)
     local reason = selection(elementID, folded, sprite, hover)
     if not reason then return nil, folded end
     return {
-        id = elementID, name = name, folded = folded,
-        sprite = sprite, hover = hover, reason = reason,
-    }, folded
+        id = elementID,
+        name = name,
+        folded = folded,
+        sprite = sprite,
+        hover = hover,
+        reason = reason,
+    },
+        folded
 end
 
 local function family(record, names, partial)
@@ -83,7 +102,11 @@ local function family(record, names, partial)
     end
     local otherID = names[otherName]
     if otherID and otherID ~= record.id and not excluded(otherName) then
-        if kind == "base" then rs3ID = otherID else baseID = otherID end
+        if kind == "base" then
+            rs3ID = otherID
+        else
+            baseID = otherID
+        end
         return baseID, rs3ID, kind, "complete"
     end
     return baseID, rs3ID, kind, partial and "unobserved" or "unpaired"
@@ -106,16 +129,34 @@ local function report(namespace, record, baseID, rs3ID, kind, state)
     if hover == nil then hover = element.spriteMouseOverID end
     local spriteName, hoverName = SPRITES[sprite], SPRITES[hover]
     local fields = "none"
-    if spriteName then fields = hoverName and "both" or "sprite"
-    elseif hoverName then fields = "hover" end
-    log(PREFIX .. string.format(
+    if spriteName then
+        fields = hoverName and "both" or "sprite"
+    elseif hoverName then
+        fields = "hover"
+    end
+    Probe.Emit(
         "poi-definition-match element=%d name=%s category=%s sprite=%s spriteName=%s hover=%s hoverName=%s matched=%s text=%s subject=%s multi=%s listable=%s selection=%s apiID=%s showOnMiniMap=%s minimapIconScale=%s pair=%s:%s variant=%s pairState=%s",
-        record.id, quoted(name), number(element.category), number(sprite),
-        quoted(spriteName), number(hover), quoted(hoverName), fields,
-        quoted(element.text), quoted(element.subjectText),
-        tostring(element.isMultiMapElement), tostring(element.listable), record.reason,
-        number(element.id), tostring(element.showOnMiniMap), number(element.minimapIconScale),
-        number(baseID), number(rs3ID), kind, state))
+        record.id,
+        quoted(name),
+        number(element.category),
+        number(sprite),
+        quoted(spriteName),
+        number(hover),
+        quoted(hoverName),
+        fields,
+        quoted(element.text),
+        quoted(element.subjectText),
+        tostring(element.isMultiMapElement),
+        tostring(element.listable),
+        record.reason,
+        number(element.id),
+        tostring(element.showOnMiniMap),
+        number(element.minimapIconScale),
+        number(baseID),
+        number(rs3ID),
+        kind,
+        state
+    )
 end
 
 local function emit(namespace, candidates, elementID, group, kind)
@@ -129,10 +170,17 @@ function Inspector.Run()
     local namespace = config and config.MapElement
     if namespace == nil then
         local result = {
-            visited = 0, matchedScanned = 0, reported = 0,
-            limit = "unavailable", outputLimit = "none",
-            knownLookups = 0, knownFound = 0, knownMissing = "unavailable",
-            pairsFound = 0, pairsReported = 0, counterparts = 0,
+            visited = 0,
+            matchedScanned = 0,
+            reported = 0,
+            limit = "unavailable",
+            outputLimit = "none",
+            knownLookups = 0,
+            knownFound = 0,
+            knownMissing = "unavailable",
+            pairsFound = 0,
+            pairsReported = 0,
+            counterparts = 0,
         }
         summaryLine(result)
         return result
@@ -183,20 +231,29 @@ function Inspector.Run()
         local groupID = state == "complete" and baseID or record.id
         if not groupsByID[groupID] then
             local group = {
-                id = groupID, base = baseID, rs3 = rs3ID,
-                kind = kind, state = state,
+                id = groupID,
+                base = baseID,
+                rs3 = rs3ID,
+                kind = kind,
+                state = state,
             }
             group.priority = priority(group, candidates)
             groupsByID[groupID] = group
             groups[#groups + 1] = group
             if state == "complete" then pairsFound = pairsFound + 1 end
-            if state == "complete" and not candidates[baseID] then additional = additional + 1
-            elseif state == "complete" and not candidates[rs3ID] then additional = additional + 1 end
+            if state == "complete" and not candidates[baseID] then
+                additional = additional + 1
+            elseif state == "complete" and not candidates[rs3ID] then
+                additional = additional + 1
+            end
         end
     end
-    table.sort(groups, function(a, b)
-        return a.priority < b.priority or (a.priority == b.priority and a.id < b.id)
-    end)
+    table.sort(
+        groups,
+        function(a, b)
+            return a.priority < b.priority or (a.priority == b.priority and a.id < b.id)
+        end
+    )
 
     local reported, pairsReported = 0, 0
     for _, group in ipairs(groups) do
@@ -216,11 +273,17 @@ function Inspector.Run()
 
     local observed = matchedScanned + knownFound - knownSeen + additional
     local result = {
-        visited = visited, matchedScanned = matchedScanned, reported = reported,
-        limit = limit, outputLimit = observed > reported and "definitions" or "none",
-        knownLookups = #KNOWN_IDS, knownFound = knownFound,
+        visited = visited,
+        matchedScanned = matchedScanned,
+        reported = reported,
+        limit = limit,
+        outputLimit = observed > reported and "definitions" or "none",
+        knownLookups = #KNOWN_IDS,
+        knownFound = knownFound,
         knownMissing = #missing > 0 and table.concat(missing, ",") or "none",
-        pairsFound = pairsFound, pairsReported = pairsReported, counterparts = additional,
+        pairsFound = pairsFound,
+        pairsReported = pairsReported,
+        counterparts = additional,
     }
     if limit == "none" then result.matches = observed end
     summaryLine(result)

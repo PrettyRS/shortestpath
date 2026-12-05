@@ -14,20 +14,32 @@ MagicCarpets.destinations = {
     { name = "Nardah", x = 3401, z = 2918, level = 0 },
     { name = "Bedabin Camp", x = 3182, z = 3043, level = 0 },
     {
-        name = "Uzer", x = 3467, z = 3110, level = 0,
+        name = "Uzer",
+        x = 3467,
+        z = 3110,
+        level = 0,
         requiredQuest = "The Golem",
     },
     {
-        name = "Monkey Colony", x = 3227, z = 2988, level = 0,
+        name = "Monkey Colony",
+        x = 3227,
+        z = 2988,
+        level = 0,
         requiredQuest = "Do No Evil",
         restrictedOrigin = true,
     },
     {
-        name = "Menaphos", x = 3243, z = 2821, level = 0,
+        name = "Menaphos",
+        x = 3243,
+        z = 2821,
+        level = 0,
         requiredQuest = "Icthlarin's Little Helper",
     },
     {
-        name = "Sophanem", x = 3309, z = 2822, level = 0,
+        name = "Sophanem",
+        x = 3309,
+        z = 2822,
+        level = 0,
         requiredQuest = "Icthlarin's Little Helper",
     },
 }
@@ -37,13 +49,11 @@ local function available(destination, options, completed)
     if type(configured) == "table" then
         return configured[destination.name] == true
     end
-    return not destination.requiredQuest
-        or Requirements.Has(completed, destination.requiredQuest)
+    return not destination.requiredQuest or Requirements.Has(completed, destination.requiredQuest)
 end
 
 local function monkeyDestinationAllowed(destination)
-    return destination.name == "Al Kharid"
-        or destination.name == "South Pollnivneach"
+    return destination.name == "Al Kharid" or destination.name == "South Pollnivneach"
 end
 
 local function transition(origin, destination)
@@ -64,15 +74,13 @@ local function transition(origin, destination)
 end
 
 function MagicCarpets.IsEnabled(context)
-    return context.options.useMagicCarpets ~= false
-        and context.directDistance > context.minimumTransportDistance
+    return context.options.useMagicCarpets ~= false and context.directDistance > context.minimumTransportDistance
 end
 
 function MagicCarpets.GetSources(context)
     local options = context.options
     local completed = Requirements.CompletedQuests(options)
-    local destinations = options.magicCarpetDestinations
-        or MagicCarpets.destinations
+    local destinations = options.magicCarpetDestinations or MagicCarpets.destinations
     local unlocked = {}
     for _, destination in ipairs(destinations) do
         if available(destination, options, completed) then
@@ -90,16 +98,14 @@ function MagicCarpets.GetSources(context)
         end
     end
 
-    local travelTime = (options.transportTimes or {})[MagicCarpets.id]
-        or MagicCarpets.defaultTravelTime
+    local travelTime = (options.transportTimes or {})[MagicCarpets.id] or MagicCarpets.defaultTravelTime
     local sources = {}
     for _, origin in ipairs(unlocked) do
         for _, destination in ipairs(unlocked) do
             if origin ~= destination then
                 local transitions
                 local routeName = origin.name .. " to " .. destination.name
-                if not origin.restrictedOrigin
-                    or monkeyDestinationAllowed(destination) then
+                if not origin.restrictedOrigin or monkeyDestinationAllowed(destination) then
                     transitions = { transition(origin, destination) }
                 else
                     -- The Monkey Colony merchant only flies to Al Kharid and

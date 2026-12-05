@@ -28,10 +28,8 @@ end
 function LunarSpellbook.GetSources(context)
     local available = context.options.availableSpellbookTeleports or {}
     local sprites = context.options.spellbookSprites or {}
-    local destinations = context.options.lunarSpellbookTeleports
-        or LunarSpellbook.destinations
-    local travelTime = (context.options.transportTimes or {})[LunarSpellbook.id]
-        or LunarSpellbook.defaultTravelTime
+    local destinations = context.options.lunarSpellbookTeleports or LunarSpellbook.destinations
+    local travelTime = (context.options.transportTimes or {})[LunarSpellbook.id] or LunarSpellbook.defaultTravelTime
     local sources = {}
     for _, destination in ipairs(destinations) do
         local spellName = destination.spellName or destination.name

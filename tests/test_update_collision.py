@@ -14,7 +14,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from update_collision import Plane, add_objects, cache_index_hashes, old_coverage, publish, square_key, terrain_planes, update
 from collision_codec import decode_runs, read_groups
-from test_fetch_collision_cache import container, reference
+from collision_cache_fixture import container, reference
 
 
 def set_reference(cache, squares, flags=0):

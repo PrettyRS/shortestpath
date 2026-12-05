@@ -52,8 +52,7 @@ local function abilityLayers(interfaces, ids)
     local layers = {}
     for _, candidateName in ipairs(abilityLayerNames) do
         local componentID = ids.Component[candidateName]
-        local candidate = componentID ~= nil
-            and interfaces:GetComponent(componentID) or nil
+        local candidate = componentID ~= nil and interfaces:GetComponent(componentID) or nil
         if candidate then layers[#layers + 1] = candidate end
     end
     return layers
@@ -74,13 +73,11 @@ local function scanAbilityTree(root, known, ids)
         inspected[component] = true
         visited = visited + 1
         local spellName = castSpellName(component)
-        local destinationName = spellName
-            and known[normalizedSpellName(spellName)] or nil
+        local destinationName = spellName and known[normalizedSpellName(spellName)] or nil
         if destinationName then
             recognized = recognized + 1
             local colourOK, rgba = pcall(function() return component.rgba end)
-            local isCastable = colourOK and type(rgba) == "number"
-                and (rgba & 0xFFFFFFFF) == 0xFFFFFFFF
+            local isCastable = colourOK and type(rgba) == "number" and (rgba & 0xFFFFFFFF) == 0xFFFFFFFF
             local spriteID = isCastable and componentSpriteID(component) or nil
             if isCastable and not hasLockedSprite(spriteID, ids) then
                 castable[destinationName] = true
@@ -126,8 +123,7 @@ function Scanner.ReadCastable(destinations, interfaces, ids)
     local bestVisible = false
     local bestVisited = 0
     for _, layer in ipairs(layers) do
-        local castable, sprites, recognized, visited = scanAbilityTree(
-            layer, known, ids)
+        local castable, sprites, recognized, visited = scanAbilityTree(layer, known, ids)
         local visibleOK, visible = pcall(function() return layer.visible end)
         visible = visibleOK and visible == true
         local castableCount = 0
@@ -138,8 +134,7 @@ function Scanner.ReadCastable(destinations, interfaces, ids)
             local isBetter = bestCastable == nil
                 or (visible and not bestVisible)
                 or (visible == bestVisible and recognized > bestRecognized)
-                or (visible == bestVisible and recognized == bestRecognized
-                    and castableCount > bestCastableCount)
+                or (visible == bestVisible and recognized == bestRecognized and castableCount > bestCastableCount)
             if isBetter then
                 bestCastable = castable
                 bestSprites = sprites
@@ -151,19 +146,23 @@ function Scanner.ReadCastable(destinations, interfaces, ids)
         end
     end
     if bestCastable then
-        return bestCastable, "live", {
-            layers = #layers,
-            recognized = bestRecognized,
-            visited = bestVisited,
-            sprites = bestSprites,
-        }
+        return bestCastable,
+            "live",
+            {
+                layers = #layers,
+                recognized = bestRecognized,
+                visited = bestVisited,
+                sprites = bestSprites,
+            }
     end
-    return nil, "not_ready", {
-        layers = #layers,
-        recognized = 0,
-        visited = 0,
-        sprites = {},
-    }
+    return nil,
+        "not_ready",
+        {
+            layers = #layers,
+            recognized = 0,
+            visited = 0,
+            sprites = {},
+        }
 end
 
 return Scanner

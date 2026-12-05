@@ -53,10 +53,12 @@ expect(message, "coordGrid is required", "missing coordinate error is useful")
 
 Breadcrumb.Reset()
 local onDraw
-Event = { Draw = {
-    Subscribe = function(_, callback) onDraw = callback end,
-    Unsubscribe = function() onDraw = nil end,
-} }
+Event = {
+    Draw = {
+        Subscribe = function(_, callback) onDraw = callback end,
+        Unsubscribe = function() onDraw = nil end,
+    },
+}
 local removeFirst = Breadcrumb.Place(coordinate)
 local removeSecond = Breadcrumb.Place(coordinate)
 onDraw({ timeDeltaSecs = 1.0 })

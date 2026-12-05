@@ -12,8 +12,14 @@ end
 
 function Overlay:SetPath(destination, route, transitions, cursor)
     cursor = cursor or 1
-    if self.destination == destination and self.route == route
-        and self.transitions == transitions and self.cursor == cursor then return false end
+    if
+        self.destination == destination
+        and self.route == route
+        and self.transitions == transitions
+        and self.cursor == cursor
+    then
+        return false
+    end
     if self.route ~= route or self.transitions ~= transitions then
         self.runs = route and MapRoute.Build(route, transitions, self.map) or nil
     end
@@ -61,8 +67,17 @@ function Overlay:Draw(viewport, mapX, mapZ, units, map)
     local position = viewport.xyGlobal
     local width, height = viewport.width, viewport.height
     local originX, originZ = mapX + position.x / units, mapZ - position.y / units
-    if self.drawn and not self.dirty and self.originX == originX and self.originZ == originZ
-        and self.units == units and self.width == width and self.height == height then return end
+    if
+        self.drawn
+        and not self.dirty
+        and self.originX == originX
+        and self.originZ == originZ
+        and self.units == units
+        and self.width == width
+        and self.height == height
+    then
+        return
+    end
     if not self.drawn or self.width ~= width or self.height ~= height then canvas:SetSize(width, height) end
     canvas:Clear()
     if self.route then
@@ -80,8 +95,12 @@ function Overlay:Draw(viewport, mapX, mapZ, units, map)
                 if left == x and top == y and right == x + MARKER_SIZE and bottom == y + MARKER_SIZE then
                     canvas:AddSprite(x, y, MARKER_SIZE, MARKER_SIZE, DESTINATION_SPRITE, 0xFFFFFFFF)
                 else
-                    local uvs = Rect.new((left - x) / MARKER_SIZE, (top - y) / MARKER_SIZE,
-                        (right - left) / MARKER_SIZE, (bottom - top) / MARKER_SIZE)
+                    local uvs = Rect.new(
+                        (left - x) / MARKER_SIZE,
+                        (top - y) / MARKER_SIZE,
+                        (right - left) / MARKER_SIZE,
+                        (bottom - top) / MARKER_SIZE
+                    )
                     canvas:AddSprite(left, top, right - left, bottom - top, DESTINATION_SPRITE, uvs, 0xFFFFFFFF)
                 end
             end

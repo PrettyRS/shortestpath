@@ -68,13 +68,14 @@ local function finish(instance)
     local previous = unsubscribeCount
     instance:Destroy()
     instance:Destroy()
-    assert(unsubscribeCount == previous + 1 and listener == nil,
-        "Destroy must unsubscribe exactly once")
+    assert(unsubscribeCount == previous + 1 and listener == nil, "Destroy must unsubscribe exactly once")
 end
 
 local instance = start()
-assert(type(subscriptionID) == "string" and subscriptionID:find("shortestpath", 1, true),
-    "subscription has a shortestpath-owned ID")
+assert(
+    type(subscriptionID) == "string" and subscriptionID:find("shortestpath", 1, true),
+    "subscription has a shortestpath-owned ID"
+)
 local empty = menuWith({}, "append")
 ready(empty)
 assert(empty.added == 0 and empty.entryCount == 0, "empty menus receive no custom action")
@@ -104,11 +105,15 @@ for _, field in ipairs({ "overrideText", "fullText", "verbText" }) do
         ready(menu)
         local found, position = count(menu, clearLabel)
         assert(found == 1 and position == 2, field .. " / " .. insertion .. ": clear is above Cancel")
-        assert(menu.entries[1] == cancel and menu.entries[#menu.entries] == native,
-            "native default and Cancel retain their positions")
+        assert(
+            menu.entries[1] == cancel and menu.entries[#menu.entries] == native,
+            "native default and Cancel retain their positions"
+        )
         ready(menu)
-        assert(menu.added == 1 and count(menu, clearLabel) == 1,
-            "reprocessing the same menu does not duplicate its action")
+        assert(
+            menu.added == 1 and count(menu, clearLabel) == 1,
+            "reprocessing the same menu does not duplicate its action"
+        )
         menu.entries[position].action()
         assert(not active, "action clears the active route")
         local cleared = clears
@@ -124,9 +129,10 @@ for _, insertion in ipairs({ "append", "prepend" }) do
     local native = { verbText = "WORLD MAP" }
     local menu = menuWith({ native }, insertion)
     ready(menu)
-    assert(menu.added == 1 and menu.entries[1].overrideText == clearLabel
-        and menu.entries[2] == native,
-        "one native action remains the left-click default with clear at index 1")
+    assert(
+        menu.added == 1 and menu.entries[1].overrideText == clearLabel and menu.entries[2] == native,
+        "one native action remains the left-click default with clear at index 1"
+    )
     finish(owner)
 end
 
@@ -140,20 +146,28 @@ for _, insertion in ipairs({ "append", "prepend" }) do
     local mapSettings = { fullText = "Open map settings" }
     local mapButton = { fullText = "World Map" }
     local mapDuplicate = { verbText = "<col=aaaaaa> World Map </col>" }
-    local menu = menuWith({ cancel, tileClear, tilePreset, tileImport,
-        mapSettings, mapButton, mapDuplicate }, insertion, "overrideText", true)
+    local menu = menuWith(
+        { cancel, tileClear, tilePreset, tileImport, mapSettings, mapButton, mapDuplicate },
+        insertion,
+        "overrideText",
+        true
+    )
     ready(menu)
     local found, position = count(menu, clearLabel)
-    assert(found == 1 and position == 2 and menu.added == 1,
-        "multiple World Map entries still add one clear action")
-    for index, original in ipairs({ cancel, tileClear, tilePreset, tileImport,
-        mapSettings, mapButton, mapDuplicate }) do
+    assert(found == 1 and position == 2 and menu.added == 1, "multiple World Map entries still add one clear action")
+    for index, original in ipairs({
+        cancel,
+        tileClear,
+        tilePreset,
+        tileImport,
+        mapSettings,
+        mapButton,
+        mapDuplicate,
+    }) do
         local finalIndex = index == 1 and 1 or index + 1
-        assert(menu.entries[finalIndex] == original,
-            "native and tilemarkers entries retain relative order")
+        assert(menu.entries[finalIndex] == original, "native and tilemarkers entries retain relative order")
     end
-    assert(menu.entries[#menu.entries] == mapDuplicate,
-        "the native left-click action remains highest priority")
+    assert(menu.entries[#menu.entries] == mapDuplicate, "the native left-click action remains highest priority")
     ready(menu)
     assert(menu.added == 1, "repeated ready event keeps one custom action")
     finish(owner)

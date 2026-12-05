@@ -18,11 +18,22 @@ StandardSpellbook.destinations = {
     { name = "South Feldip Hills Teleport", x = 2413, z = 2847, level = 0 },
     { name = "Taverley Teleport", x = 2912, z = 3423, level = 0 },
     { name = "Varrock Teleport", x = 3211, z = 3434, level = 0 },
-    { name = "Wendlewick Teleport", x = 3482, z = 1554, level = 0,
-        instruction = "Cast Wendlewick Teleport to Wendlewick town square" },
-    { name = "Wendlewick Teleport (Marigold Farm)", x = 3562, z = 1488, level = 0,
-        spellName = "Wendlewick Teleport", requiredQuest = "Wiz Kid",
-        instruction = "Cast Wendlewick Teleport to Marigold Farm" },
+    {
+        name = "Wendlewick Teleport",
+        x = 3482,
+        z = 1554,
+        level = 0,
+        instruction = "Cast Wendlewick Teleport to Wendlewick town square",
+    },
+    {
+        name = "Wendlewick Teleport (Marigold Farm)",
+        x = 3562,
+        z = 1488,
+        level = 0,
+        spellName = "Wendlewick Teleport",
+        requiredQuest = "Wiz Kid",
+        instruction = "Cast Wendlewick Teleport to Marigold Farm",
+    },
     { name = "Lumbridge Teleport", x = 3219, z = 3248, level = 0 },
     { name = "Falador Teleport", x = 2965, z = 3379, level = 0 },
     { name = "Camelot Teleport", x = 2759, z = 3478, level = 0 },
@@ -47,16 +58,18 @@ local function maxGuildToggle(options, varNamespaces)
         return math.tointeger(options.maxGuildTeleportToggle)
     end
     varNamespaces = varNamespaces or var
-    local ok, value = pcall(function()
-        return varNamespaces.VarPlayer.ELFCITY_MAX_GUILD_TELE_TOGGLE.value
-    end)
+    local ok, value = pcall(
+        function()
+            return varNamespaces.VarPlayer.ELFCITY_MAX_GUILD_TELE_TOGGLE.value
+        end
+    )
     return ok and math.tointeger(value) or nil
 end
 
 function StandardSpellbook.ResolveDestination(destination, options, varNamespaces)
     if destination.name ~= "Max Guild Teleport" then return destination end
-    local selected = maxGuildToggle(options or {}, varNamespaces) == 1
-        and maxGuildDestinations.tower or maxGuildDestinations.garden
+    local selected = maxGuildToggle(options or {}, varNamespaces) == 1 and maxGuildDestinations.tower
+        or maxGuildDestinations.garden
     return {
         name = destination.name,
         x = selected.x,
@@ -74,8 +87,7 @@ end
 function StandardSpellbook.GetSources(context)
     local available = context.options.availableSpellbookTeleports or {}
     local sprites = context.options.spellbookSprites or {}
-    local destinations = context.options.standardSpellbookTeleports
-        or StandardSpellbook.destinations
+    local destinations = context.options.standardSpellbookTeleports or StandardSpellbook.destinations
     local travelTime = (context.options.transportTimes or {})[StandardSpellbook.id]
         or StandardSpellbook.defaultTravelTime
     local sources = {}
@@ -88,8 +100,7 @@ function StandardSpellbook.GetSources(context)
             castable = Requirements.Has(completed, destination.requiredQuest)
         end
         if castable then
-            destination = StandardSpellbook.ResolveDestination(
-                destination, context.options)
+            destination = StandardSpellbook.ResolveDestination(destination, context.options)
             sources[#sources + 1] = {
                 x = destination.x,
                 z = destination.z,
@@ -109,8 +120,7 @@ function StandardSpellbook.GetSources(context)
 end
 
 function StandardSpellbook.ReadCastable(interfaces, ids)
-    return SpellbookScanner.ReadCastable(
-        StandardSpellbook.destinations, interfaces, ids)
+    return SpellbookScanner.ReadCastable(StandardSpellbook.destinations, interfaces, ids)
 end
 
 return StandardSpellbook

@@ -7,27 +7,42 @@ local OrthenDevices = {
 -- rendered maps use display coordinates that do not match CoordGrid values.
 OrthenDevices.destinations = {
     {
-        name = "Base Camp", x = 5444, z = 2338, level = 0,
+        name = "Base Camp",
+        x = 5444,
+        z = 2338,
+        level = 0,
         -- The device occupies blocked tiles; this is its adjacent interaction
         -- and arrival tile in the same map feature.
-        routeX = 5446, routeZ = 2337,
+        routeX = 5446,
+        routeZ = 2337,
     },
     { name = "Crypt", x = 5316, z = 2410, level = 0 },
     {
-        name = "Outpost", x = 5585, z = 2528, level = 0,
+        name = "Outpost",
+        x = 5585,
+        z = 2528,
+        level = 0,
         -- Teleporting here places the player one tile north of the object.
         -- The adjacent western tile is in the map-feature raster and is used
         -- only to score the transport against nearby destinations.
-        routeX = 5584, routeZ = 2529,
-        landingX = 5585, landingZ = 2529,
+        routeX = 5584,
+        routeZ = 2529,
+        landingX = 5585,
+        landingZ = 2529,
         unlockVar = "arch_research_orthen_portals_1_completed",
     },
     {
-        name = "Ritual Site", x = 1126, z = 204, level = 1,
+        name = "Ritual Site",
+        x = 1126,
+        z = 204,
+        level = 1,
         unlockVar = "arch_research_orthen_portals_2_completed",
     },
     {
-        name = "Xolo City", x = 5655, z = 2157, level = 0,
+        name = "Xolo City",
+        x = 5655,
+        z = 2157,
+        level = 0,
         unlockVar = "arch_research_orthen_portals_3_completed",
     },
 }
@@ -54,8 +69,7 @@ function OrthenDevices.ReadUnlocks(varNamespaces)
     local allAvailable = true
     for _, destination in ipairs(OrthenDevices.destinations) do
         if destination.unlockVar then
-            local value = variableValue(
-                varNamespaces.VarPlayer, destination.unlockVar)
+            local value = variableValue(varNamespaces.VarPlayer, destination.unlockVar)
             if value == nil then
                 allAvailable = false
             elseif value > 0 then
@@ -67,8 +81,7 @@ function OrthenDevices.ReadUnlocks(varNamespaces)
 end
 
 function OrthenDevices.IsEnabled(context)
-    return context.options.useOrthenDevices ~= false
-        and context.directDistance > context.minimumTransportDistance
+    return context.options.useOrthenDevices ~= false and context.directDistance > context.minimumTransportDistance
 end
 
 function OrthenDevices.GetSources(context)
@@ -79,8 +92,7 @@ function OrthenDevices.GetSources(context)
     end
     if type(unlocked) ~= "table" then return {} end
 
-    local destinations = options.orthenDeviceDestinations
-        or OrthenDevices.destinations
+    local destinations = options.orthenDeviceDestinations or OrthenDevices.destinations
     local available = {}
     for _, destination in ipairs(destinations) do
         if unlocked[destination.name] == true then
@@ -88,8 +100,7 @@ function OrthenDevices.GetSources(context)
         end
     end
 
-    local travelTime = (options.transportTimes or {})[OrthenDevices.id]
-        or OrthenDevices.defaultTravelTime
+    local travelTime = (options.transportTimes or {})[OrthenDevices.id] or OrthenDevices.defaultTravelTime
     local sources = {}
     for _, origin in ipairs(available) do
         for _, destination in ipairs(available) do
@@ -116,8 +127,7 @@ function OrthenDevices.GetSources(context)
                         id = OrthenDevices.id,
                         kind = "Orthen teleportation device",
                         name = origin.name .. " to " .. destination.name,
-                        instruction = "Use the Orthen teleportation device to travel to "
-                            .. destination.name,
+                        instruction = "Use the Orthen teleportation device to travel to " .. destination.name,
                     },
                 }
             end

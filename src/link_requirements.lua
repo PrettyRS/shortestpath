@@ -8,23 +8,23 @@ local function loadDefinitions()
     local loaded, configured = pcall(require, "data/curated/requirements")
     definitions = loaded and type(configured) == "table" and configured or {}
     for _, definition in ipairs(definitions) do
-        assert(type(definition.id) == "string" and definition.id ~= "",
-            "a link requirement requires an id")
-        local hasVariable = type(definition.namespace) == "string"
-            and type(definition.variable) == "string"
-        local hasQuest = type(definition.quest) == "string"
-            and definition.quest ~= ""
-        assert(hasVariable or hasQuest,
-            "link requirement '" .. definition.id
-                .. "' requires either a variable or quest")
+        assert(type(definition.id) == "string" and definition.id ~= "", "a link requirement requires an id")
+        local hasVariable = type(definition.namespace) == "string" and type(definition.variable) == "string"
+        local hasQuest = type(definition.quest) == "string" and definition.quest ~= ""
+        assert(
+            hasVariable or hasQuest,
+            "link requirement '" .. definition.id .. "' requires either a variable or quest"
+        )
     end
     return definitions
 end
 
 local function variableValue(varNamespaces, definition)
-    local ok, value = pcall(function()
-        return varNamespaces[definition.namespace][definition.variable].value
-    end)
+    local ok, value = pcall(
+        function()
+            return varNamespaces[definition.namespace][definition.variable].value
+        end
+    )
     return ok and math.tointeger(tonumber(value)) or nil
 end
 
@@ -44,16 +44,14 @@ function LinkRequirements.Read(varNamespaces, options)
     for _, definition in ipairs(loadDefinitions()) do
         local available
         if definition.quest then
-            questStates = questStates
-                or TransportRequirements.QuestStates(options or {})
+            questStates = questStates or TransportRequirements.QuestStates(options or {})
             available = TransportRequirements.QuestIs(
                 questStates,
                 definition.quest,
                 definition.questState or "completed"
             ) == true
         else
-            available = evaluate(
-                variableValue(varNamespaces, definition), definition)
+            available = evaluate(variableValue(varNamespaces, definition), definition)
         end
         if definition.negate == true then available = not available end
         states[definition.id] = available
@@ -71,8 +69,7 @@ function LinkRequirements.CacheKey(options)
         end
     end
     for _, definition in ipairs(loadDefinitions()) do
-        if not seen[definition.id]
-            and LinkRequirements.IsAvailable(options, definition.id) then
+        if not seen[definition.id] and LinkRequirements.IsAvailable(options, definition.id) then
             enabled[#enabled + 1] = definition.id
         end
     end
@@ -103,8 +100,7 @@ end
 function LinkRequirements.Describe(states)
     local entries = {}
     for _, definition in ipairs(loadDefinitions()) do
-        entries[#entries + 1] = definition.id .. "="
-            .. tostring(states and states[definition.id] == true)
+        entries[#entries + 1] = definition.id .. "=" .. tostring(states and states[definition.id] == true)
     end
     return table.concat(entries, " ")
 end

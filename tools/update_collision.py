@@ -14,7 +14,7 @@ import tempfile
 
 from collision_codec import decode_runs, encode_plane, read_groups
 from collision_objects import add_location
-from fetch_collision_cache import _reference_groups
+from js5 import reference_groups
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -123,7 +123,7 @@ def cache_index_hashes(cache):
 
 
 def terrain_membership(cache):
-    groups = _reference_groups(cache_index_data(cache, 5))
+    groups = reference_groups(cache_index_data(cache, 5))
     squares = set()
     for group_id, reference in groups.items():
         if not 0 <= group_id < 128 * 256:

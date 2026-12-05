@@ -19,7 +19,11 @@ local ok, result = pcall(function()
     assert(MapLinks.FeatureAt(3460, 1519, 0) == lodestone, "repeated lookups must preserve component identity")
     assert(MapLinks.FeatureAt(3328, 1280, 0) == nil, "missing raster tiles must remain unavailable")
 end)
-if previousHook then debug.sethook(previousHook, previousMask, previousCount) else debug.sethook() end
+if previousHook then
+    debug.sethook(previousHook, previousMask, previousCount)
+else
+    debug.sethook()
+end
 local elapsed = os.clock() - started
 assert(ok, result)
 assert(elapsed < 1, "cold Havenhythe lookup must finish within the client's 1000 ms watchdog")

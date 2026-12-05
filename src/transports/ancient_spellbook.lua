@@ -23,10 +23,8 @@ end
 function AncientSpellbook.GetSources(context)
     local available = context.options.availableSpellbookTeleports or {}
     local sprites = context.options.spellbookSprites or {}
-    local destinations = context.options.ancientSpellbookTeleports
-        or AncientSpellbook.destinations
-    local travelTime = (context.options.transportTimes or {})[AncientSpellbook.id]
-        or AncientSpellbook.defaultTravelTime
+    local destinations = context.options.ancientSpellbookTeleports or AncientSpellbook.destinations
+    local travelTime = (context.options.transportTimes or {})[AncientSpellbook.id] or AncientSpellbook.defaultTravelTime
     local sources = {}
     for _, destination in ipairs(destinations) do
         local spellName = destination.spellName or destination.name

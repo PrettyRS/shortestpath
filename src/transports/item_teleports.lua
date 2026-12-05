@@ -29,7 +29,9 @@ end
 
 local passageIDs = { red = 44542, purple = 44543, green = 44544, yellow = 44545 }
 local passageByID = {}
-for colour, itemID in pairs(passageIDs) do passageByID[itemID] = colour end
+for colour, itemID in pairs(passageIDs) do
+    passageByID[itemID] = colour
+end
 
 local wornConfigID
 
@@ -44,8 +46,7 @@ function ItemTeleports.ContainerIDs(configNamespaces)
     end
     local wornID
     for _, inventoryConfig in pairs(inventoryConfigs) do
-        if type(inventoryConfig.configName) == "string"
-            and inventoryConfig.configName:upper() == "WORN" then
+        if type(inventoryConfig.configName) == "string" and inventoryConfig.configName:upper() == "WORN" then
             wornID = inventoryConfig.id
             break
         end
@@ -86,9 +87,11 @@ local function questOptionsFor(configNamespaces, options)
     local completed, started, achievements = {}, {}, {}
     if configNamespaces.Quest then
         for _, quest in pairs(configNamespaces.Quest) do
-            local ok, name, hasStarted, hasFinished = pcall(function()
-                return quest.name, quest.hasStartedQuest, quest.hasFinishedQuest
-            end)
+            local ok, name, hasStarted, hasFinished = pcall(
+                function()
+                    return quest.name, quest.hasStartedQuest, quest.hasFinishedQuest
+                end
+            )
             if ok and type(name) == "string" then
                 completed[name] = hasFinished == true
                 started[name] = hasStarted == true or hasFinished == true
@@ -97,9 +100,11 @@ local function questOptionsFor(configNamespaces, options)
     end
     if configNamespaces.Achievement then
         for _, achievement in pairs(configNamespaces.Achievement) do
-            local ok, name, progress = pcall(function()
-                return achievement.name, achievement.progress
-            end)
+            local ok, name, progress = pcall(
+                function()
+                    return achievement.name, achievement.progress
+                end
+            )
             if ok and type(name) == "string" then
                 achievements[name] = progress == -2
             end
@@ -119,16 +124,14 @@ function ItemTeleports.ReadAvailable(inventoryAPI, configNamespaces, worldAPI, p
     playerAPI = playerAPI or Player
     local backpackID, wornID = ItemTeleports.ContainerIDs(configNamespaces)
     local present, passages, backpackIDs = {}, {}, {}
-    local backpackValid = scanContainer(inventoryAPI, backpackID, false,
-        present, passages, backpackIDs)
+    local backpackValid = scanContainer(inventoryAPI, backpackID, false, present, passages, backpackIDs)
     if wornID ~= backpackID then
         scanContainer(inventoryAPI, wornID, true, present, passages, backpackIDs)
     end
     local profiles = Settings.Normalize(settings)
     local relevant, activePassages = {}, {}
     for _, family in ipairs(ItemTeleports.families) do
-        if present[family.id] and (not family.specialised
-            or profiles.equipment[family.id]) then
+        if present[family.id] and (not family.specialised or profiles.equipment[family.id]) then
             relevant[family.id] = true
         end
     end
@@ -153,10 +156,8 @@ function ItemTeleports.ReadAvailable(inventoryAPI, configNamespaces, worldAPI, p
             end
             if not members then return false end
         end
-        if record.requiredQuests or record.requiredStartedQuests
-            or record.requiredAchievements then
-            requirementsOptions = requirementsOptions
-                or questOptionsFor(configNamespaces, options)
+        if record.requiredQuests or record.requiredStartedQuests or record.requiredAchievements then
+            requirementsOptions = requirementsOptions or questOptionsFor(configNamespaces, options)
         end
         if record.requiredQuests then
             completed = completed or Requirements.CompletedQuests(requirementsOptions)
@@ -172,8 +173,7 @@ function ItemTeleports.ReadAvailable(inventoryAPI, configNamespaces, worldAPI, p
             end
         end
         if record.requiredAchievements then
-            achievements = achievements
-                or Requirements.CompletedAchievements(requirementsOptions)
+            achievements = achievements or Requirements.CompletedAchievements(requirementsOptions)
             for _, achievement in ipairs(record.requiredAchievements) do
                 if not Requirements.Has(achievements, achievement) then return false end
             end
@@ -218,8 +218,7 @@ function ItemTeleports.ReadAvailable(inventoryAPI, configNamespaces, worldAPI, p
     local available = {}
     for _, family in ipairs(ItemTeleports.families) do
         if relevant[family.id] and meets(family) then
-            local loose = present[family.id] and (not family.specialised
-                or profiles.equipment[family.id])
+            local loose = present[family.id] and (not family.specialised or profiles.equipment[family.id])
             for _, destination in ipairs(family.destinations) do
                 if meets(destination) then
                     if loose then
@@ -228,8 +227,10 @@ function ItemTeleports.ReadAvailable(inventoryAPI, configNamespaces, worldAPI, p
                     for _, profile in ipairs(activePassages) do
                         for slotIndex, familyID in ipairs(profile.slots) do
                             if familyID == family.id then
-                                local key = table.concat({ "passage", profile.colour,
-                                    slotIndex, family.id, destination.id }, ":")
+                                local key = table.concat(
+                                    { "passage", profile.colour, slotIndex, family.id, destination.id },
+                                    ":"
+                                )
                                 available[key] = true
                             end
                         end
@@ -261,15 +262,13 @@ function ItemTeleports.GetSources(context)
         end
     end
     table.sort(keys)
-    local travelTime = (options.transportTimes or {})[ItemTeleports.id]
-        or ItemTeleports.defaultTravelTime
+    local travelTime = (options.transportTimes or {})[ItemTeleports.id] or ItemTeleports.defaultTravelTime
     local sources = {}
     for _, key in ipairs(keys) do
         local familyID, destinationID = key:match("^item:([^:]+):([^:]+)$")
         local colour, slot
         if not familyID then
-            colour, slot, familyID, destinationID = key:match(
-                "^passage:([^:]+):([1-6]):([^:]+):([^:]+)$")
+            colour, slot, familyID, destinationID = key:match("^passage:([^:]+):([1-6]):([^:]+):([^:]+)$")
         end
         local entry = byFamilyID[familyID]
         local destination = entry and entry.destinations[destinationID]
@@ -278,10 +277,13 @@ function ItemTeleports.GetSources(context)
             local instruction
             if colour then
                 instruction = "Use Passage of the Abyss\n\nSlot "
-                    .. slot .. ": " .. family.label .. " to " .. destination.name
-            else
-                instruction = destination.action .. " " .. family.label .. " to "
+                    .. slot
+                    .. ": "
+                    .. family.label
+                    .. " to "
                     .. destination.name
+            else
+                instruction = destination.action .. " " .. family.label .. " to " .. destination.name
             end
             sources[#sources + 1] = {
                 x = destination.x,

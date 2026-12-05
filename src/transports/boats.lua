@@ -43,12 +43,13 @@ local function isAvailable(routeData, options, completed, started, achievements,
     for _, questName in ipairs(routeData.requiredStartedQuests or {}) do
         if not Requirements.Has(started, questName) then return false end
     end
-    if routeData.requiredAchievement
-        and not Requirements.Has(achievements, routeData.requiredAchievement) then
+    if routeData.requiredAchievement and not Requirements.Has(achievements, routeData.requiredAchievement) then
         -- The achievement proves all repairs, but two repaired endpoints suffice.
-        if routeData.family ~= "havenhythe_canoe"
+        if
+            routeData.family ~= "havenhythe_canoe"
             or repaired[routeData.originName] ~= true
-            or repaired[routeData.destinationName] ~= true then
+            or repaired[routeData.destinationName] ~= true
+        then
             return false
         end
     end
@@ -59,8 +60,7 @@ local function isAvailable(routeData, options, completed, started, achievements,
 end
 
 function Boats.IsEnabled(context)
-    return context.options.useBoatTransports ~= false
-        or context.options.useCharterShips == true
+    return context.options.useBoatTransports ~= false or context.options.useCharterShips == true
 end
 
 function Boats.GetSources(context)
@@ -69,13 +69,14 @@ function Boats.GetSources(context)
     local started = Requirements.StartedQuests(context.options, completed)
     local achievements = Requirements.CompletedAchievements(context.options)
     local repaired = {}
-    if context.options.useBoatTransports ~= false
+    if
+        context.options.useBoatTransports ~= false
         and type(context.options.availableBoatRoutes) ~= "table"
-        and not Requirements.Has(achievements, "Canoe Fix It? Yes You Can!") then
+        and not Requirements.Has(achievements, "Canoe Fix It? Yes You Can!")
+    then
         repaired = repairedCanoes(context.options)
     end
-    local travelTime = (context.options.transportTimes or {})[Boats.id]
-        or Boats.defaultTravelTime
+    local travelTime = (context.options.transportTimes or {})[Boats.id] or Boats.defaultTravelTime
     local sources = {}
     for _, routeData in ipairs(routes) do
         if isAvailable(routeData, context.options, completed, started, achievements, repaired) then

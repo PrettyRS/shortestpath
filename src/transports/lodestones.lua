@@ -73,8 +73,7 @@ function Lodestones.ReadUnlocks(varNamespaces)
 end
 
 function Lodestones.IsEnabled(context)
-    return context.options.useLodestones ~= false
-        and context.directDistance > context.minimumTransportDistance
+    return context.options.useLodestones ~= false and context.directDistance > context.minimumTransportDistance
 end
 
 function Lodestones.GetSources(context)

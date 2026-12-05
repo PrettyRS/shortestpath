@@ -112,16 +112,18 @@ local function updateBestFallback(job, tileKey, travelledDistance)
     local remaining = euclideanSquaredDistance(x, z, job.targetX, job.targetZ)
     if remaining > job.nearestTargetRadius * job.nearestTargetRadius then return end
 
-    if job.bestFallbackKey == nil
+    if
+        job.bestFallbackKey == nil
         or remaining < job.bestFallbackDistance
-        or (remaining == job.bestFallbackDistance
-            and travelledDistance < job.bestFallbackTravelled)
-        or (remaining == job.bestFallbackDistance
+        or (remaining == job.bestFallbackDistance and travelledDistance < job.bestFallbackTravelled)
+        or (remaining == job.bestFallbackDistance and travelledDistance == job.bestFallbackTravelled and x < job.bestFallbackX)
+        or (
+            remaining == job.bestFallbackDistance
             and travelledDistance == job.bestFallbackTravelled
-            and x < job.bestFallbackX)
-        or (remaining == job.bestFallbackDistance
-            and travelledDistance == job.bestFallbackTravelled
-            and x == job.bestFallbackX and z < job.bestFallbackZ) then
+            and x == job.bestFallbackX
+            and z < job.bestFallbackZ
+        )
+    then
         job.bestFallbackKey = tileKey
         job.bestFallbackDistance = remaining
         job.bestFallbackTravelled = travelledDistance
@@ -134,8 +136,7 @@ local function fallbackRoute(job)
     if not job.bestFallbackKey then return nil end
     job.resolvedTargetX = keyX(job.bestFallbackKey)
     job.resolvedTargetZ = keyZ(job.bestFallbackKey)
-    job.adjustedTarget = job.resolvedTargetX ~= job.targetX
-        or job.resolvedTargetZ ~= job.targetZ
+    job.adjustedTarget = job.resolvedTargetX ~= job.targetX or job.resolvedTargetZ ~= job.targetZ
     return reconstructRoute(job.cameFrom, job.bestFallbackKey)
 end
 
@@ -149,14 +150,12 @@ local function stepCollisionJob(job, expansionBudget)
 
         -- Once every tile in the cheapest adjacent layer has been considered,
         -- a statically blocked target cannot receive a better walking result.
-        if job.targetBlocked and job.bestFallbackDistance == 1
-            and currentDistance > job.bestFallbackTravelled then
+        if job.targetBlocked and job.bestFallbackDistance == 1 and currentDistance > job.bestFallbackTravelled then
             return fallbackRoute(job), nil, true
         end
 
         local currentX, currentZ = keyX(currentKey), keyZ(currentKey)
-        local remainingDistance = chebyshevDistance(
-            currentX, currentZ, job.targetX, job.targetZ)
+        local remainingDistance = chebyshevDistance(currentX, currentZ, job.targetX, job.targetZ)
         if remainingDistance < job.closestDistance then
             job.closestX = currentX
             job.closestZ = currentZ
@@ -179,19 +178,13 @@ local function stepCollisionJob(job, expansionBudget)
         end
 
         if not job.maxRouteTiles or currentDistance < job.maxRouteTiles then
-            local movementMask = job.neighborMask
-                and job.neighborMask(currentX, currentZ)
-                or nil
+            local movementMask = job.neighborMask and job.neighborMask(currentX, currentZ) or nil
             for directionIndex = 1, 8 do
                 local nextX = currentX + DIRECTION_X[directionIndex]
                 local nextZ = currentZ + DIRECTION_Z[directionIndex]
-                local canMove = movementMask ~= nil
-                    and movementMask & (1 << (directionIndex - 1)) ~= 0
-                    or movementMask == nil
-                        and job.canStep(currentX, currentZ, nextX, nextZ)
-                if nextX >= job.minX and nextX <= job.maxX
-                    and nextZ >= job.minZ and nextZ <= job.maxZ
-                    and canMove then
+                local canMove = movementMask ~= nil and movementMask & (1 << (directionIndex - 1)) ~= 0
+                    or movementMask == nil and job.canStep(currentX, currentZ, nextX, nextZ)
+                if nextX >= job.minX and nextX <= job.maxX and nextZ >= job.minZ and nextZ <= job.maxZ and canMove then
                     local nextKey = key(nextX, nextZ)
                     if job.distances[nextKey] == nil then
                         job.distances[nextKey] = currentDistance + 1
@@ -217,8 +210,7 @@ function Pathfinder.Start(startX, startZ, targetX, targetZ, options)
     if options.canStep or options.neighborMask then
         return collisionAwareJob(startX, startZ, targetX, targetZ, options)
     end
-    local route, routeError = directRoute(
-        startX, startZ, targetX, targetZ, options.maxRouteTiles)
+    local route, routeError = directRoute(startX, startZ, targetX, targetZ, options.maxRouteTiles)
     if not route then return nil, routeError end
     return { done = true, route = route }
 end

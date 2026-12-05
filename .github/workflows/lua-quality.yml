@@ -1,0 +1,43 @@
+name: Lua quality
+
+on:
+  pull_request:
+  push:
+
+permissions:
+  contents: read
+
+jobs:
+  lua-quality:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install Lua and download tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y lua5.4 curl unzip
+
+      - name: Install pinned StyLua and Luacheck
+        shell: bash
+        run: |
+          tools="$(mktemp -d "$RUNNER_TEMP/lua-quality.XXXXXX")"
+          cd "$tools"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/JohnnyMorganz/StyLua/releases/download/v2.6.0/stylua-linux-x86_64.zip \
+            --output stylua.zip
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/lunarmodules/luacheck/releases/download/v1.2.0/luacheck \
+            --output luacheck
+          sha256sum --check <<'CHECKSUMS'
+          a485f72bbfa22e4642e77a84b5edc2611a5cab7477b34e2e709dd8f78e919895  stylua.zip
+          d68da17fca0697d9e2fb04201f3884abd259fa558b3a449bccaed47f1390defc  luacheck
+          CHECKSUMS
+          unzip -q stylua.zip stylua
+          chmod +x luacheck stylua
+          printf '%s\n' "$tools" >> "$GITHUB_PATH"
+
+      - name: Check maintained Lua
+        run: bash tools/check_lua.sh

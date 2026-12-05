@@ -1,0 +1,128 @@
+package.path = "./?.lua;./?/init.lua;" .. package.path
+
+local Collision = require("src/collision")
+local F = require("tests/collision_fixture")
+local square = F.Square
+local tile = F.Tile
+local useSquare = F.UseSquare
+local assertMaskMatches = F.AssertMaskMatches
+local Pathfinder = require("src/pathfinder")
+local ghostsAhoyLocked = { linkRequirements = { ghostsAhoyCompleted = false } }
+local ghostsAhoyComplete = { linkRequirements = { ghostsAhoyCompleted = true } }
+
+useSquare(square({ tile(1, 2, 32) }))
+assert(not Collision.CanStep(1, 1, 1, 2, 0), "nomove must block entry into terrain")
+assert(Collision.CanStep(1, 1, 2, 1, 0), "other cardinal directions remain open")
+assertMaskMatches(1, 1)
+
+local walls = square({ { [65] = 8, [129] = 2 } })
+useSquare(walls)
+assert(not Collision.CanStep(1, 1, 2, 1, 0), "reciprocal wall flags must block")
+assert(not Collision.CanStep(2, 1, 1, 1, 0), "wall flags must block from both sides")
+assertMaskMatches(1, 1)
+
+local ordinaryDoor = {
+    { 1, 1, 0, 2, 1, 0, 'Door (actions = ["Open"]): Door' },
+    { 2, 1, 0, 1, 1, 0, 'Door (actions = ["Open"]): Door' },
+}
+useSquare(walls, ordinaryDoor)
+assert(
+    Collision.CanStep(1, 1, 2, 1, 0) and Collision.CanStep(2, 1, 1, 1, 0),
+    "ordinary openable doors should override their object wall flags"
+)
+assertMaskMatches(1, 1)
+useSquare(walls, {
+    { 1, 1, 0, 2, 1, 0, "Gate (action = Open): Gate" },
+    { 2, 1, 0, 1, 1, 0, "Gate (action = Open): Gate" },
+})
+assert(
+    Collision.CanStep(1, 1, 2, 1, 0) and Collision.CanStep(2, 1, 1, 1, 0),
+    "ordinary gates should also be traversable in both directions"
+)
+assertMaskMatches(1, 1)
+useSquare(walls, {}, ordinaryDoor)
+assert(Collision.CanStep(1, 1, 2, 1, 0), "curated physical links must also feed collision traversal")
+useSquare(walls, {
+    { 1, 1, 0, 2, 1, 0, 'Door (actions = ["Open"]): Door (requires key)' },
+})
+assert(not Collision.CanStep(1, 1, 2, 1, 0), "a requirement-gated door must remain blocked")
+assertMaskMatches(1, 1)
+useSquare(walls, {
+    { 1, 1, 0, 2, 1, 0, 'Door (actions = ["Open"]): Door (as penguin)' },
+})
+assert(not Collision.CanStep(1, 1, 2, 1, 0), "a special-state door must remain blocked")
+
+useSquare(square({ tile(1, 2, 1) }))
+assert(not Collision.CanStep(1, 1, 1, 2, 0), "solid objects block entry")
+assertMaskMatches(1, 1)
+useSquare(square())
+assert(
+    Collision.HasMapSquare(1, 1) and Collision.CanStep(1, 1, 2, 2, 0),
+    "an all-open present square must allow diagonal walking"
+)
+assertMaskMatches(1, 1)
+local unseededRoute = assert(Pathfinder.Find(5, 5, 12, 12, {
+    neighborMask = function(x, z) return Collision.NeighborMask(x, z, 0) end,
+}))
+assert(
+    #unseededRoute == 8 and unseededRoute[#unseededRoute].x == 12,
+    "an all-open area without configured entry seeds must be traversable"
+)
+
+local terrainDoor = square({ tile(2, 1, 33) })
+useSquare(terrainDoor, ordinaryDoor)
+assert(not Collision.CanStep(1, 1, 2, 1, 0), "ordinary doors must not override terrain nomove even with an object flag")
+assertMaskMatches(1, 1)
+local overrideEdge = { 1, 1, 0, 2, 1, 0 }
+useSquare(terrainDoor, {}, nil, { always = { overrideEdge }, conditional = {} })
+assert(Collision.CanStep(1, 1, 2, 1, 0), "explicit traversal overrides can bypass terrain and object flags")
+assertMaskMatches(1, 1)
+useSquare(terrainDoor, {}, nil, {
+    always = {},
+    conditional = { { 1, 1, 0, 2, 1, 0, requirement = "ghostsAhoyCompleted" } },
+})
+assert(
+    not Collision.CanStep(1, 1, 2, 1, 0, ghostsAhoyLocked) and Collision.CanStep(1, 1, 2, 1, 0, ghostsAhoyComplete),
+    "conditional overrides must depend on live requirements"
+)
+assertMaskMatches(1, 1, ghostsAhoyLocked)
+assertMaskMatches(1, 1, ghostsAhoyComplete)
+assert(
+    Collision.NeighborMask(1, 1, 0, ghostsAhoyLocked) ~= Collision.NeighborMask(1, 1, 0, ghostsAhoyComplete),
+    "requirement-sensitive masks must have separate cache entries"
+)
+
+useSquare(square({ tile(1, 1, 63) }))
+assert(
+    not Collision.CanStep(1, 1, 2, 1, 0) and not Collision.CanStep(2, 1, 1, 1, 0),
+    "the highest base value preserves terrain and all object flags"
+)
+useSquare(square({ tile(1, 1, 63) }), {}, nil, {
+    always = { { 1, 1, 0, 2, 1, 0 } },
+    conditional = {},
+})
+assert(
+    Collision.CanStep(1, 1, 2, 1, 0) and Collision.CanStep(2, 1, 1, 1, 0),
+    "explicit overrides can bypass every flag in either direction"
+)
+useSquare(square(), ordinaryDoor)
+assert(
+    not Collision.CanStep(1, 1, 64, 1, 0) and not Collision.CanStep(63, 1, 64, 1, 0),
+    "ordinary doors cannot open an absent neighboring square"
+)
+useSquare(square(), {}, nil, {
+    always = { { 63, 1, 0, 64, 1, 0 } },
+    conditional = {},
+})
+assert(not Collision.CanStep(63, 1, 64, 1, 0), "explicit overrides cannot make an absent square traversable")
+useSquare(square(), {}, nil, {
+    always = {},
+    conditional = { { 63, 1, 0, 64, 1, 0, requirement = "ghostsAhoyCompleted" } },
+})
+assert(
+    not Collision.CanStep(63, 1, 64, 1, 0, ghostsAhoyComplete),
+    "a satisfied conditional override cannot open absent coverage"
+)
+assertMaskMatches(63, 1, ghostsAhoyComplete)
+
+print("collision edges tests passed")

@@ -13,8 +13,9 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import fetch_collision_cache as fetcher
+import js5
 from refresh_collision import refresh
-from test_fetch_collision_cache import container, reference
+from collision_cache_fixture import container, reference
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -63,6 +64,8 @@ class RefreshCollisionTests(unittest.TestCase):
 
     def test_real_reader_sparse_children_independent_flags_and_lua_movement(self):
         exporter = Path(os.environ.get("COLLISION_EXPORTER", ROOT / ".cache/collision/bin/rs3"))
+        if not exporter.is_file() or not os.access(exporter, os.X_OK):
+            self.skipTest("pinned patched collision exporter unavailable")
         self.assertTrue(exporter.is_file() and os.access(exporter, os.X_OK),
                         "build the pinned patched exporter and set COLLISION_EXPORTER")
 
@@ -92,7 +95,7 @@ class RefreshCollisionTests(unittest.TestCase):
                     (5, 129, map_group, (0, 3)), (16, 0, config_group, (1, 5))
                 ):
                     raw_reference = reference([(group_id, payload, 0x12345, children)], flags=flags)
-                    groups = fetcher._reference_groups(raw_reference)
+                    groups = js5.reference_groups(raw_reference)
                     with patch.object(fetcher, "_get", return_value=payload):
                         fetcher._populate_index(index, raw_reference, groups,
                                                 cache / f"js5-{index}.jcache", root / "absent")
@@ -137,6 +140,8 @@ assert(not Collision.CanStep(67, 66, 67, 67, 3), "plane 3 terrain survives")
 
     def test_local_refresh_reports_hashes_without_invented_archive_identity(self):
         exporter = Path(os.environ.get("COLLISION_EXPORTER", ROOT / ".cache/collision/bin/rs3"))
+        if not exporter.is_file() or not os.access(exporter, os.X_OK):
+            self.skipTest("pinned patched collision exporter unavailable")
         self.assertTrue(exporter.is_file() and os.access(exporter, os.X_OK))
         with tempfile.TemporaryDirectory() as name:
             root = Path(name)

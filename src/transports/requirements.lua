@@ -1,8 +1,7 @@
 local Requirements = {}
 
 function Requirements.Normalize(value)
-    return type(value) == "string"
-        and value:lower():gsub("[^%w]", "") or nil
+    return type(value) == "string" and value:lower():gsub("[^%w]", "") or nil
 end
 
 local function addFlag(states, name)
@@ -45,9 +44,11 @@ function Requirements.StartedQuests(options, completed)
     end
     if not config or not config.Quest then return started end
     for _, quest in pairs(config.Quest) do
-        local ok, name, hasStarted, hasFinished = pcall(function()
-            return quest.name, quest.hasStartedQuest, quest.hasFinishedQuest
-        end)
+        local ok, name, hasStarted, hasFinished = pcall(
+            function()
+                return quest.name, quest.hasStartedQuest, quest.hasFinishedQuest
+            end
+        )
         if ok and (hasStarted == true or hasFinished == true) then
             addFlag(started, name)
         end
@@ -60,9 +61,11 @@ function Requirements.QuestStates(options)
     local states = {}
     if config and config.Quest then
         for _, quest in pairs(config.Quest) do
-            local ok, name, started, completed = pcall(function()
-                return quest.name, quest.hasStartedQuest, quest.hasFinishedQuest
-            end)
+            local ok, name, started, completed = pcall(
+                function()
+                    return quest.name, quest.hasStartedQuest, quest.hasFinishedQuest
+                end
+            )
             if ok and type(name) == "string" then
                 states[Requirements.Normalize(name)] = {
                     started = started == true or completed == true,
@@ -94,8 +97,7 @@ function Requirements.QuestIs(states, name, field)
 end
 
 function Requirements.Has(states, name)
-    return states[name] == true
-        or states[Requirements.Normalize(name)] == true
+    return states[name] == true or states[Requirements.Normalize(name)] == true
 end
 
 function Requirements.CompletedAchievements(options)
@@ -112,9 +114,11 @@ function Requirements.CompletedAchievements(options)
     if not achievements then return {} end
     local completed = {}
     for _, achievement in pairs(achievements) do
-        local ok, name, progress = pcall(function()
-            return achievement.name, achievement.progress
-        end)
+        local ok, name, progress = pcall(
+            function()
+                return achievement.name, achievement.progress
+            end
+        )
         if ok and progress == -2 then addFlag(completed, name) end
     end
     return completed

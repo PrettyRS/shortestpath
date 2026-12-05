@@ -16,13 +16,15 @@ function WorldMapRoute.Build(route, transitions, map)
         local stepX, stepZ = to.x - from.x, to.z - from.z
         local walking = from.level == to.level
             and (not transitions or transitions[i] == nil)
-            and stepX >= -1 and stepX <= 1 and stepZ >= -1 and stepZ <= 1
+            and stepX >= -1
+            and stepX <= 1
+            and stepZ >= -1
+            and stepZ <= 1
             and (stepX ~= 0 or stepZ ~= 0)
         if walking then
             local fromX, fromZ = MapCoordinates.ToMap(from.x, from.z, from.level, map)
             local toX, toZ = MapCoordinates.ToMap(to.x, to.z, to.level, map)
-            walking = fromX ~= nil and toX ~= nil
-                and toX - fromX == stepX and toZ - fromZ == stepZ
+            walking = fromX ~= nil and toX ~= nil and toX - fromX == stepX and toZ - fromZ == stepZ
         end
         if walking then
             if not first then
@@ -63,7 +65,9 @@ end
 local function triangle(canvas, ax, ay, bx, by, cx, cy)
     local area = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax)
     if area == 0 then return 0 end
-    if area < 0 then bx, by, cx, cy = cx, cy, bx, by end
+    if area < 0 then
+        bx, by, cx, cy = cx, cy, bx, by
+    end
     canvas:AddTriangle(ax, ay, bx, by, cx, cy, YELLOW)
     return 1
 end
@@ -86,8 +90,7 @@ local function stroke(canvas, x0, y0, nx0, ny0, x1, y1, nx1, ny1, right, bottom)
     local bx, by = math.floor(sx - snx + 0.5), math.floor(sy - sny + 0.5)
     local cx, cy = math.floor(ex + enx + 0.5), math.floor(ey + eny + 0.5)
     local dx1, dy1 = math.floor(ex - enx + 0.5), math.floor(ey - eny + 0.5)
-    return triangle(canvas, ax, ay, bx, by, cx, cy)
-        + triangle(canvas, bx, by, dx1, dy1, cx, cy)
+    return triangle(canvas, ax, ay, bx, by, cx, cy) + triangle(canvas, bx, by, dx1, dy1, cx, cy)
 end
 
 local function direction(route, first, last)
@@ -118,8 +121,7 @@ local function bend(canvas, sx, sy, cx, cy, ex, ey, ix, iy, ox, oy, trim, right,
         local tx, ty = remaining * ix + t * ox, remaining * iy + t * oy
         local length = math.sqrt(tx * tx + ty * ty)
         local nx, ny = -ty / length * HALF_WIDTH, tx / length * HALF_WIDTH
-        count = count + stroke(canvas, previousX, previousY, previousNX, previousNY,
-            x, y, nx, ny, right, bottom)
+        count = count + stroke(canvas, previousX, previousY, previousNX, previousNY, x, y, nx, ny, right, bottom)
         previousX, previousY, previousNX, previousNY = x, y, nx, ny
     end
     return count
@@ -147,13 +149,27 @@ function WorldMapRoute.Draw(canvas, route, runs, cursor, originX, originZ, units
             local dx, dy = direction(route, first, last)
             local nx, ny = -dy * HALF_WIDTH, dx * HALF_WIDTH
             local endX, endY = x1 - dx * endTrim, y1 - dy * endTrim
-            count = count + stroke(canvas, x0 + dx * startTrim, y0 + dy * startTrim,
-                nx, ny, endX, endY, nx, ny, right, bottom)
+            count = count
+                + stroke(canvas, x0 + dx * startTrim, y0 + dy * startTrim, nx, ny, endX, endY, nx, ny, right, bottom)
             if endTrim > 0 then
                 local ox, oy = direction(route, last, runs[i + 3])
-                count = count + bend(canvas, endX, endY, x1, y1,
-                    x1 + ox * endTrim, y1 + oy * endTrim,
-                    dx, dy, ox, oy, endTrim, right, bottom)
+                count = count
+                    + bend(
+                        canvas,
+                        endX,
+                        endY,
+                        x1,
+                        y1,
+                        x1 + ox * endTrim,
+                        y1 + oy * endTrim,
+                        dx,
+                        dy,
+                        ox,
+                        oy,
+                        endTrim,
+                        right,
+                        bottom
+                    )
             end
         end
     end

@@ -15,8 +15,7 @@ local function walkableNear(x, z, level)
                     local px, pz = x + dx, z + dz
                     for _, direction in ipairs(directions) do
                         local nx, nz = px + direction[1], pz + direction[2]
-                        if Collision.CanStep(nx, nz, px, pz, level)
-                            and Collision.CanStep(px, pz, nx, nz, level) then
+                        if Collision.CanStep(nx, nz, px, pz, level) and Collision.CanStep(px, pz, nx, nz, level) then
                             return { x = px, z = pz, level = level }
                         end
                     end
@@ -37,27 +36,36 @@ local function plan(from, target, options, expectedID, expectedName)
     options.useItemTeleports, options.useOrthenDevices, options.useMagicCarpets = false, false, false
     options.maxVisitedTiles = 20000
     options.neighborMask = function(x, z, level) return Collision.NeighborMask(x, z, level) end
-    local job = assert(RoutePlanner.Start(from.x, from.z, from.level,
-        target.x, target.z, target.level, options))
-    assert(job.transport and job.transport.id == expectedID and job.transport.name == expectedName,
-        ("expected %s:%s, got %s:%s"):format(expectedID, expectedName,
-            tostring(job.transport and job.transport.id), tostring(job.transport and job.transport.name)))
+    local job = assert(RoutePlanner.Start(from.x, from.z, from.level, target.x, target.z, target.level, options))
+    assert(
+        job.transport and job.transport.id == expectedID and job.transport.name == expectedName,
+        ("expected %s:%s, got %s:%s"):format(
+            expectedID,
+            expectedName,
+            tostring(job.transport and job.transport.id),
+            tostring(job.transport and job.transport.name)
+        )
+    )
     for _ = 1, 128 do
         local route, err, done = RoutePlanner.Step(job, 256)
         assert(not err, err)
         if done then
             local last = assert(route and route[#route], "missing route")
-            assert(last.x == target.x and last.z == target.z and last.level == target.level,
-                "the selected transport must reach the requested tile and plane")
+            assert(
+                last.x == target.x and last.z == target.z and last.level == target.level,
+                "the selected transport must reach the requested tile and plane"
+            )
             local used = false
             for i = 2, #route do
                 local before, after = route[i - 1], route[i]
                 if after.transition then
                     used = used or after.transition.transportID == expectedID
                 else
-                    assert(before.level == after.level
-                        and Collision.CanStep(before.x, before.z, after.x, after.z, after.level),
-                        "walking around the transport must obey real collision")
+                    assert(
+                        before.level == after.level
+                            and Collision.CanStep(before.x, before.z, after.x, after.z, after.level),
+                        "walking around the transport must obey real collision"
+                    )
                 end
             end
             assert(used, "the completed route must contain the selected transport transition")
@@ -73,15 +81,19 @@ local ringQuests = {
     ["A Fairy Tale III - Battle at Ork's Rift"] = true,
     ["Plague's End"] = true,
 }
-plan(edgeville, amlodd, { useFairyRings = true, completedQuests = ringQuests },
-    "fairy_rings", "DKR to DJS")
-plan(amlodd, edgeville, { useFairyRings = true, completedQuests = ringQuests },
-    "fairy_rings", "DJS to DKR")
-for _, source in ipairs(FairyRings.GetSources({ options = {
-    completedQuests = { ["A Fairy Tale III - Battle at Ork's Rift"] = true },
-} })) do
-    assert(source.transport.originCode ~= "DJS" and source.transport.destinationCode ~= "DJS",
-        "DJS must remain unavailable without Plague's End")
+plan(edgeville, amlodd, { useFairyRings = true, completedQuests = ringQuests }, "fairy_rings", "DKR to DJS")
+plan(amlodd, edgeville, { useFairyRings = true, completedQuests = ringQuests }, "fairy_rings", "DJS to DKR")
+for _, source in
+    ipairs(FairyRings.GetSources({
+        options = {
+            completedQuests = { ["A Fairy Tale III - Battle at Ork's Rift"] = true },
+        },
+    }))
+do
+    assert(
+        source.transport.originCode ~= "DJS" and source.transport.destinationCode ~= "DJS",
+        "DJS must remain unavailable without Plague's End"
+    )
 end
 
 local exchange = walkableNear(3189, 3511, 0)
@@ -93,11 +105,18 @@ local treeOptions = {
 }
 plan(exchange, crwys, treeOptions, "spirit_trees", "Grand Exchange to Prifddinas")
 plan(crwys, exchange, treeOptions, "spirit_trees", "Prifddinas to Grand Exchange")
-for _, source in ipairs(SpiritTrees.GetSources({ options = {
-    completedQuests = treeOptions.completedQuests, availableSpiritTrees = {},
-} })) do
-    assert(source.transport.name:sub(-#" to Prifddinas") ~= " to Prifddinas",
-        "the Prifddinas tree must not be a destination without its unlock")
+for _, source in
+    ipairs(SpiritTrees.GetSources({
+        options = {
+            completedQuests = treeOptions.completedQuests,
+            availableSpiritTrees = {},
+        },
+    }))
+do
+    assert(
+        source.transport.name:sub(-#" to Prifddinas") ~= " to Prifddinas",
+        "the Prifddinas tree must not be a destination without its unlock"
+    )
 end
 
 local varrock = walkableNear(3213, 3376, 0)

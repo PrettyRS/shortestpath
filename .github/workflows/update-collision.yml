@@ -80,13 +80,13 @@ jobs:
           COLLISION_EXPORTER: ${{ github.workspace }}/.cache/collision/bin/rs3
         run: |
           test -x "$COLLISION_EXPORTER"
-          for test in test_collision_objects.py test_collision_codec.py test_update_collision.py test_fetch_collision_cache.py test_refresh_collision.py test_update_features.py; do
+          for test in test_collision_objects.py test_collision_codec.py test_js5.py test_update_collision.py test_fetch_collision_cache.py test_refresh_collision.py test_update_features.py; do
             python3 -B -m unittest discover -s tests -p "$test"
           done
 
       - name: Check collision and routing behavior
         run: |
-          for test in tests/test_collision.lua tests/test_pathfinder.lua tests/test_map_links.lua tests/test_route_planner.lua tests/test_havenhythe_routes.lua tests/test_feature_lookup.lua tests/test_main.lua; do
+          for test in tests/test_collision_*.lua tests/test_pathfinder.lua tests/test_link_requirements.lua tests/test_map_link_features.lua tests/test_map_links.lua tests/test_route_*.lua tests/test_havenhythe_routes.lua tests/test_feature_lookup.lua tests/test_main_*.lua; do
             lua5.4 "$test"
           done
           for shard in data/generated/collision/*.lua data/generated/features/*.lua; do
