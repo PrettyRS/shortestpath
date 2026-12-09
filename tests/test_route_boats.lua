@@ -245,6 +245,69 @@ assert(
 )
 assert(MapLinks.FeatureAt(2648, 4519, 0) ~= nil, "the Gnome glider hangar transition must use a routable tile")
 
+local function gliderSource(options, routeName)
+    for _, source in ipairs(Boats.GetSources({ options = options })) do
+        if source.transport.name == routeName then return source end
+    end
+    return nil
+end
+local gliderQuests = { ["The Grand Tree"] = true }
+local alKharidGlider = "Al Kharid to Grand Tree"
+assert(not gliderSource({ useBoatTransports = true, completedQuests = {} }, alKharidGlider))
+assert(
+    not gliderSource(
+        { useBoatTransports = false, useCharterShips = true, completedQuests = gliderQuests },
+        alKharidGlider
+    )
+)
+local glider = assert(gliderSource({ useBoatTransports = true, completedQuests = gliderQuests }, alKharidGlider))
+assert(glider.originX == 3283 and glider.originZ == 3212 and glider.x == 2464 and glider.level == 3)
+assert(glider.transport.kind == "Gnome glider" and glider.interactionRadius == 3)
+assert(gliderSource({ useBoatTransports = true, completedQuests = gliderQuests }, "Grand Tree to Varrock Dig Site"))
+assert(not gliderSource({ useBoatTransports = true, completedQuests = gliderQuests }, "Varrock Dig Site to Grand Tree"))
+assert(not gliderSource({ useBoatTransports = true, completedQuests = gliderQuests }, "Grand Tree to Feldip Hills"))
+assert(not gliderSource({ useBoatTransports = true, completedQuests = gliderQuests }, "Grand Tree to Prifddinas"))
+assert(gliderSource({
+    useBoatTransports = true,
+    completedQuests = { ["The Grand Tree"] = true, ["One Small Favour"] = true },
+}, "Grand Tree to Feldip Hills"))
+assert(gliderSource({
+    useBoatTransports = true,
+    completedQuests = { ["The Grand Tree"] = true, ["Plague's End"] = true },
+}, "Grand Tree to Prifddinas"))
+local gliderJob = assert(RoutePlanner.Start(3283, 3212, 0, 2850, 3493, 1, {
+    useLodestones = false,
+    useSpellbookTeleports = false,
+    useItemTeleports = false,
+    useBoatTransports = true,
+    useCharterShips = false,
+    useSpiritTrees = false,
+    useFairyRings = false,
+    useOrthenDevices = false,
+    useMagicCarpets = false,
+    completedQuests = gliderQuests,
+    neighborMask = function() return 0xFF end,
+}))
+assert(
+    gliderJob.transport
+        and gliderJob.transport.kind == "Gnome glider"
+        and gliderJob.transport.name == "Al Kharid to White Wolf Mountain via Grand Tree",
+    "Gnome glider journeys should transfer at the Grand Tree without a teleport"
+)
+local gliderLegs = {}
+for _, leg in ipairs(gliderJob.legs) do
+    if leg.transition and leg.transition.transportID == "boats" then
+        gliderLegs[#gliderLegs + 1] = leg.transition
+    end
+end
+assert(
+    #gliderLegs == 2
+        and gliderLegs[1].kind == "Gnome glider"
+        and gliderLegs[1].destinationLevel == 3
+        and gliderLegs[2].originLevel == 3
+        and gliderLegs[2].destinationLevel == 1
+)
+
 local boatsDisabledJob = assert(RoutePlanner.Start(3032, 3218, 0, 2958, 3148, 0, {
     useLodestones = false,
     useSpellbookTeleports = false,

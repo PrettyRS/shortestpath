@@ -124,4 +124,93 @@ function Requirements.CompletedAchievements(options)
     return completed
 end
 
+-- One collection's live state, populated only if a provider needs it.
+-- Standalone helpers above remain independent reads for standalone providers.
+function Requirements.ForRequest(options)
+    options = options or {}
+    local request = {}
+    local liveCompleted, liveStarted, liveStates
+    local completed, started, states, achievements
+
+    local function readQuests()
+        if liveCompleted then return end
+        liveCompleted, liveStarted, liveStates = {}, {}, {}
+        if not config or not config.Quest then return end
+        for _, quest in pairs(config.Quest) do
+            local nameOK, name = pcall(function() return quest.name end)
+            if nameOK and type(name) == "string" then
+                local finishedOK, finished = pcall(function() return quest.hasFinishedQuest end)
+                local startedOK, begun = pcall(function() return quest.hasStartedQuest end)
+                if finishedOK and finished == true then addFlag(liveCompleted, name) end
+                if finishedOK and startedOK then
+                    if begun == true or finished == true then addFlag(liveStarted, name) end
+                    liveStates[Requirements.Normalize(name)] = {
+                        started = begun == true or finished == true,
+                        completed = finished == true,
+                    }
+                end
+            end
+        end
+    end
+
+    function request.CompletedQuests()
+        if not completed then
+            if type(options.completedQuests) == "table" then
+                completed = Requirements.CompletedQuests(options)
+            else
+                readQuests()
+                completed = liveCompleted
+            end
+        end
+        return completed
+    end
+
+    function request.StartedQuests(_, providedCompleted)
+        if not started then
+            local finished = providedCompleted or request.CompletedQuests()
+            if type(options.startedQuests) == "table" then
+                started = Requirements.StartedQuests(options, finished)
+            else
+                readQuests()
+                started = {}
+                for name in pairs(liveStarted) do
+                    started[name] = true
+                end
+                for name, value in pairs(finished) do
+                    if value == true then started[name] = true end
+                end
+            end
+        end
+        return started
+    end
+
+    function request.QuestStates()
+        if not states then
+            readQuests()
+            states = {}
+            for name, state in pairs(liveStates) do
+                states[name] = state
+            end
+            for name, isCompleted in pairs(options.completedQuests or {}) do
+                if isCompleted == true then
+                    states[Requirements.Normalize(name)] = { started = true, completed = true }
+                end
+            end
+            for name, hasStarted in pairs(options.startedQuests or {}) do
+                local key = Requirements.Normalize(name)
+                if hasStarted == true and not states[key] then
+                    states[key] = { started = true, completed = false }
+                end
+            end
+        end
+        return states
+    end
+
+    function request.CompletedAchievements()
+        if not achievements then achievements = Requirements.CompletedAchievements(options) end
+        return achievements
+    end
+    return request
+end
+
 return Requirements

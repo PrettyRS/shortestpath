@@ -65,9 +65,10 @@ end
 
 function Boats.GetSources(context)
     local routes = context.options.boatRoutes or Boats.routes
-    local completed = Requirements.CompletedQuests(context.options)
-    local started = Requirements.StartedQuests(context.options, completed)
-    local achievements = Requirements.CompletedAchievements(context.options)
+    local requirements = context.requirements or Requirements
+    local completed = requirements.CompletedQuests(context.options)
+    local started = requirements.StartedQuests(context.options, completed)
+    local achievements = requirements.CompletedAchievements(context.options)
     local repaired = {}
     if
         context.options.useBoatTransports ~= false

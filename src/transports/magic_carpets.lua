@@ -79,7 +79,7 @@ end
 
 function MagicCarpets.GetSources(context)
     local options = context.options
-    local completed = Requirements.CompletedQuests(options)
+    local completed = (context.requirements or Requirements).CompletedQuests(options)
     local destinations = options.magicCarpetDestinations or MagicCarpets.destinations
     local unlocked = {}
     for _, destination in ipairs(destinations) do

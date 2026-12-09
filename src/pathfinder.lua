@@ -74,10 +74,11 @@ local function collisionAwareJob(startX, startZ, targetX, targetZ, options)
     end
 
     local padding = options.searchPadding or maxRouteTiles or 12799
-    local minX = math.max(0, math.min(startX, targetX) - padding)
-    local maxX = math.min(12799, math.max(startX, targetX) + padding)
-    local minZ = math.max(0, math.min(startZ, targetZ) - padding)
-    local maxZ = math.min(12799, math.max(startZ, targetZ) + padding)
+    local bounds = options.worldBounds
+    local minX = math.max(bounds and bounds.minX or 0, math.min(startX, targetX) - padding)
+    local maxX = math.min(bounds and bounds.maxX or 12799, math.max(startX, targetX) + padding)
+    local minZ = math.max(bounds and bounds.minZ or 0, math.min(startZ, targetZ) - padding)
+    local maxZ = math.min(bounds and bounds.maxZ or 12799, math.max(startZ, targetZ) + padding)
     local startKey = key(startX, startZ)
 
     return {

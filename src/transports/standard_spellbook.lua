@@ -92,11 +92,12 @@ function StandardSpellbook.GetSources(context)
         or StandardSpellbook.defaultTravelTime
     local sources = {}
     local completed
+    local requirements = context.requirements or Requirements
     for _, destination in ipairs(destinations) do
         local spellName = destination.spellName or destination.name
         local castable = available[spellName] == true
         if castable and destination.requiredQuest then
-            completed = completed or Requirements.CompletedQuests(context.options)
+            completed = completed or requirements.CompletedQuests(context.options)
             castable = Requirements.Has(completed, destination.requiredQuest)
         end
         if castable then

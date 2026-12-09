@@ -214,6 +214,8 @@ function RoutePlanner.Start(startX, startZ, startLevel, targetX, targetZ, target
         neighborMask = assert(options.neighborMask, "RoutePlanner requires neighborMask"),
         maxRouteTiles = options.maxRouteTiles,
         maxVisitedTiles = options.maxVisitedTiles or Pathfinder.DEFAULT_MAX_VISITED_TILES,
+        worldBounds = options.worldBounds,
+        searchPadding = options.searchPadding,
         visited = 0,
         linkCount = #plan,
         transport = chosenTransport,

@@ -15,6 +15,7 @@ local BLOCK_SOUTH_WEST = 1 << 8
 local TILE_NOMOVE = 1 << 9
 
 local neighborMasks = {}
+local STATIC_OPTIONS = { movementMode = "static" }
 
 local function blocked(flags, mask)
     return flags & mask ~= 0
@@ -29,10 +30,11 @@ end
 local function cardinalAllowed(from, target, dx, dz, fromX, fromZ, level, options)
     if from == nil or target == nil then return false end
     local toX, toZ = fromX + dx, fromZ + dz
-    if Edges.IsTraversable(fromX, fromZ, toX, toZ, level) then return true end
-    if Edges.IsConditional(fromX, fromZ, toX, toZ, level, options) then return true end
+    local static = options and options.movementMode == "static"
+    if not static and Edges.IsTraversable(fromX, fromZ, toX, toZ, level) then return true end
+    if not static and Edges.IsConditional(fromX, fromZ, toX, toZ, level, options) then return true end
     if blocked(target, TILE_NOMOVE) then return false end
-    if Edges.IsOpenDoor(fromX, fromZ, toX, toZ, level) then return true end
+    if not static and Edges.IsOpenDoor(fromX, fromZ, toX, toZ, level) then return true end
     if blocked(target, BLOCK_TILE) then return false end
     if dx == -1 then
         return not blocked(from, BLOCK_WEST) and not blocked(target, BLOCK_EAST)
@@ -48,6 +50,7 @@ end
 
 local function diagonalAllowed(from, target, dx, dz, fromX, fromZ, level, options, horizontal, vertical)
     if from == nil or target == nil or blocked(target, TILE_NOMOVE | BLOCK_TILE) then return false end
+    if options and options.movementMode == "player" then options = STATIC_OPTIONS end
     local fromCorner, targetCorner
     if dx == -1 and dz == 1 then
         fromCorner, targetCorner = BLOCK_NORTH_WEST, BLOCK_SOUTH_EAST
@@ -68,6 +71,24 @@ end
 
 function Collision.HasMapSquare(x, z)
     return Squares.Has(x, z)
+end
+
+function Collision.TileData(x, z, level)
+    return Squares.TileData(x, z, level)
+end
+
+function Collision.NewContext(mode, linkRequirements)
+    return { movementMode = mode, linkRequirements = linkRequirements, neighborMasks = {} }
+end
+
+function Collision.StepTransition(fromX, fromZ, toX, toZ, level, context)
+    if
+        Collision.CanStep(fromX, fromZ, toX, toZ, level, STATIC_OPTIONS)
+        or not Collision.CanStep(fromX, fromZ, toX, toZ, level, context)
+    then
+        return nil
+    end
+    return Edges.DescribeTraversal(fromX, fromZ, toX, toZ, level, context)
 end
 
 function Collision.CanStep(fromX, fromZ, toX, toZ, level, options)
@@ -102,19 +123,24 @@ local function localIndex(dx, dz)
 end
 
 function Collision.NeighborMask(x, z, level, options)
-    local requirementKey = LinkRequirements.CacheKey(options)
-    local requirementCache = neighborMasks[requirementKey]
-    if requirementCache == nil then
-        requirementCache = {}
-        neighborMasks[requirementKey] = requirementCache
+    local requirementCache
+    if options and options.movementMode then
+        requirementCache = options.neighborMasks
+    else
+        local requirementKey = LinkRequirements.CacheKey(options)
+        requirementCache = neighborMasks[requirementKey]
+        if requirementCache == nil then
+            requirementCache = {}
+            neighborMasks[requirementKey] = requirementCache
+        end
     end
-    local levelCache = requirementCache[level]
-    if levelCache == nil then
+    local levelCache = requirementCache and requirementCache[level]
+    if requirementCache and levelCache == nil then
         levelCache = {}
         requirementCache[level] = levelCache
     end
     local cacheKey = x * 16384 + z
-    local cached = levelCache[cacheKey]
+    local cached = levelCache and levelCache[cacheKey]
     if cached ~= nil then return cached end
 
     local tiles = {}
@@ -125,7 +151,7 @@ function Collision.NeighborMask(x, z, level, options)
     end
     local centre = tiles[localIndex(0, 0)]
     if centre == nil then
-        levelCache[cacheKey] = 0
+        if levelCache then levelCache[cacheKey] = 0 end
         return 0
     end
     local mask = 0
@@ -151,7 +177,7 @@ function Collision.NeighborMask(x, z, level, options)
         end
         if allowed then mask = mask | (1 << (directionIndex - 1)) end
     end
-    levelCache[cacheKey] = mask
+    if levelCache then levelCache[cacheKey] = mask end
     return mask
 end
 

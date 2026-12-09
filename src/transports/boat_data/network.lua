@@ -116,6 +116,7 @@ function Network.Complete(routes, family)
                                 level = lastRoute.level,
                             },
                             {
+                                kind = firstRoute.kind,
                                 family = family,
                                 requiredQuests = quests,
                                 requiredStartedQuests = started,

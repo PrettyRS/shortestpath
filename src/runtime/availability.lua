@@ -68,12 +68,12 @@ function Availability.Same(left, right)
     end
     return true
 end
-function Availability:RefreshForPlanning(enabled)
+function Availability:RefreshForPlanning(settings)
     self:UpdateCharacter()
-    self:RefreshLodestones()
-    self:RefreshOrthen()
-    self:RefreshSpellbook()
-    self.items:Refresh(true, enabled)
+    if settings.useLodestones ~= false then self:RefreshLodestones() end
+    if settings.useOrthenDevices ~= false then self:RefreshOrthen() end
+    if settings.useSpellbookTeleports ~= false then self:RefreshSpellbook() end
+    self.items:Refresh(true, settings.useItemTeleports)
 end
 
 function Availability:RefreshSpellbook()

@@ -14,9 +14,11 @@ local NativeRoute = require("src/runtime/native_route")
 local ApiRoute = require("src/runtime/api_route")
 local PublicEvents = require("src/runtime/public_events")
 local Events = require("src/runtime/events")
+local Navigation = require("src/navigation")
 
 local app = {}
 app.settings = Settings.new()
+app.navigation = Navigation.new(app.settings)
 app.debug = Debug.new()
 app.space = PlayerSpace.new()
 app.availability = Availability.new(function()
@@ -87,7 +89,11 @@ app.api = ApiRoute.new({
     hasNativeDestination = function() return app.native:HasDestination() end,
 })
 
-local ShortestPath = { Events = app.publicEvents.Events }
+local ShortestPath = {
+    Events = app.publicEvents.Events,
+    Collision = app.navigation.Collision,
+    Search = app.navigation.Search,
+}
 function ShortestPath.Start(startCoordinate, targetCoordinate, options)
     return app.api:Start(startCoordinate, targetCoordinate, options, false)
 end
@@ -103,6 +109,7 @@ end
 Events.Subscribe(app)
 
 function PluginShutdown()
+    app.navigation:Shutdown()
     ItemTeleports.ClearCachedContainerIDs()
     DestinationHint.Clear()
     Events.Unsubscribe()

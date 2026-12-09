@@ -24,6 +24,8 @@ function Walker.StartLeg(job)
     local options = {
         maxRouteTiles = job.maxRouteTiles,
         maxVisitedTiles = job.maxVisitedTiles,
+        worldBounds = job.worldBounds,
+        searchPadding = job.searchPadding,
         nearestTargetRadius = leg.nearestTargetRadius,
         targetBlocked = leg.targetBlocked,
         neighborMask = function(x, z)

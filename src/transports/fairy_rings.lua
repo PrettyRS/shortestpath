@@ -189,7 +189,7 @@ end
 
 function FairyRings.GetSources(context)
     local options = context.options
-    local states = Requirements.QuestStates(options)
+    local states = (context.requirements or Requirements).QuestStates(options)
     if not hasNetworkAccess(options, states) then return {} end
     local excludedOrigins = options.excludedFairyRingOrigins or {}
     local excludedDestinations = options.excludedFairyRingDestinations or {}

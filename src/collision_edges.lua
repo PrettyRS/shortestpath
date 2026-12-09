@@ -5,13 +5,26 @@ local moduleLoader = require
 local openDoorEdges
 local traversableOverrideEdges
 local conditionalOverrideEdges
+local doorDescriptions, overrideDescriptions, conditionalDescriptions
 
 local function doorDirectionBit(dx, dz)
+    -- Shared direction encoding for boolean and metadata indexes.
     if dx == -1 then return 1 end
     if dx == 1 then return 2 end
     if dz == -1 then return 4 end
     if dz == 1 then return 8 end
     return 0
+end
+local function describeEdge(index, x, z, toX, toZ, level, row)
+    local byLevel = index[level] or {}
+    index[level] = byLevel
+    local key = x * 16384 + z
+    local byTile = byLevel[key] or {}
+    byLevel[key] = byTile
+    local bit = doorDirectionBit(toX - x, toZ - z)
+    local rows = byTile[bit] or {}
+    byTile[bit] = rows
+    rows[#rows + 1] = row
 end
 
 local function isOrdinaryOpenBarrier(kind)
@@ -28,6 +41,7 @@ end
 local function ensureOpenDoorEdges()
     if openDoorEdges then return end
     openDoorEdges = {}
+    doorDescriptions = {}
     for _, row in ipairs(MapTransportData.Load(moduleLoader)) do
         local fromX, fromZ, fromLevel = row[1], row[2], row[3]
         local toX, toZ, toLevel = row[4], row[5], row[6]
@@ -43,6 +57,7 @@ local function ensureOpenDoorEdges()
             end
             local tileKey = fromX * 16384 + fromZ
             levelEdges[tileKey] = (levelEdges[tileKey] or 0) | doorDirectionBit(toX - fromX, toZ - fromZ)
+            describeEdge(doorDescriptions, fromX, fromZ, toX, toZ, fromLevel, row)
         end
     end
 end
@@ -55,7 +70,7 @@ local function isOpenDoorEdge(fromX, fromZ, toX, toZ, level)
     return directions & doorDirectionBit(toX - fromX, toZ - fromZ) ~= 0
 end
 
-local function walkCorridor(edges, fromX, fromZ, toX, toZ, level, requirement)
+local function walkCorridor(edges, fromX, fromZ, toX, toZ, level, requirement, descriptions, row)
     local dx = toX == fromX and 0 or (toX > fromX and 1 or -1)
     local dz = toZ == fromZ and 0 or (toZ > fromZ and 1 or -1)
     local x, z = fromX, fromZ
@@ -63,6 +78,8 @@ local function walkCorridor(edges, fromX, fromZ, toX, toZ, level, requirement)
     edges[level] = levelEdges
     while x ~= toX or z ~= toZ do
         local nextX, nextZ = x + dx, z + dz
+        describeEdge(descriptions, x, z, nextX, nextZ, level, row)
+        describeEdge(descriptions, nextX, nextZ, x, z, level, row)
         local key = x * 16384 + z
         local reverseKey = nextX * 16384 + nextZ
         local bit = doorDirectionBit(dx, dz)
@@ -87,6 +104,7 @@ end
 local function ensureTraversableOverrideEdges()
     if traversableOverrideEdges then return end
     traversableOverrideEdges = {}
+    overrideDescriptions = {}
     local loaded, configured = pcall(moduleLoader, "data/curated/collision")
     local corridors = loaded and type(configured) == "table" and configured.always or nil
     if type(corridors) ~= "table" then return end
@@ -94,7 +112,7 @@ local function ensureTraversableOverrideEdges()
         local fromX, fromZ, fromLevel = row[1], row[2], row[3]
         local toX, toZ, toLevel = row[4], row[5], row[6]
         if fromLevel == toLevel and (fromX == toX or fromZ == toZ) then
-            walkCorridor(traversableOverrideEdges, fromX, fromZ, toX, toZ, fromLevel)
+            walkCorridor(traversableOverrideEdges, fromX, fromZ, toX, toZ, fromLevel, nil, overrideDescriptions, row)
         end
     end
 end
@@ -110,6 +128,7 @@ end
 local function ensureConditionalOverrideEdges()
     if conditionalOverrideEdges then return end
     conditionalOverrideEdges = {}
+    conditionalDescriptions = {}
     local loaded, configured = pcall(moduleLoader, "data/curated/collision")
     local corridors = loaded and type(configured) == "table" and configured.conditional or nil
     if type(corridors) ~= "table" then return end
@@ -118,7 +137,17 @@ local function ensureConditionalOverrideEdges()
         local toX, toZ, toLevel = row[4], row[5], row[6]
         local requirement = row.requirement or row[8]
         if fromLevel == toLevel and type(requirement) == "string" and (fromX == toX or fromZ == toZ) then
-            walkCorridor(conditionalOverrideEdges, fromX, fromZ, toX, toZ, fromLevel, requirement)
+            walkCorridor(
+                conditionalOverrideEdges,
+                fromX,
+                fromZ,
+                toX,
+                toZ,
+                fromLevel,
+                requirement,
+                conditionalDescriptions,
+                row
+            )
         end
     end
 end
@@ -135,11 +164,55 @@ local function isConditionalOverrideEdge(fromX, fromZ, toX, toZ, level, options)
     return false
 end
 
+function Edges.DescribeTraversal(fromX, fromZ, toX, toZ, level, options)
+    if math.abs(toX - fromX) + math.abs(toZ - fromZ) ~= 1 then return nil end
+    ensureTraversableOverrideEdges()
+    ensureConditionalOverrideEdges()
+    ensureOpenDoorEdges()
+    local bit = doorDirectionBit(toX - fromX, toZ - fromZ)
+    local function rows(index)
+        local byLevel = index[level]
+        local byTile = byLevel and byLevel[fromX * 16384 + fromZ]
+        return byTile and byTile[bit]
+    end
+    local unconditional = rows(overrideDescriptions)
+    local row = unconditional and unconditional[1]
+    if not row then
+        for _, candidate in ipairs(rows(conditionalDescriptions) or {}) do
+            if LinkRequirements.IsAvailable(options, candidate.requirement or candidate[8]) then
+                row = candidate
+                break
+            end
+        end
+    end
+    local kind = "collision_override"
+    if not row then
+        local doors = rows(doorDescriptions)
+        row = doors and doors[1]
+        kind = "door"
+    end
+    if not row then return nil end
+    local description = row[7]
+    local named = type(description) == "string" and description ~= ""
+    return {
+        kind = kind,
+        name = named and description or "Collision override",
+        instruction = named and description or "Cross collision override",
+        originX = fromX,
+        originZ = fromZ,
+        originLevel = level,
+        destinationX = toX,
+        destinationZ = toZ,
+        destinationLevel = level,
+    }
+end
+
 function Edges.SetLoader(loader)
     moduleLoader = loader or require
     openDoorEdges = nil
     traversableOverrideEdges = nil
     conditionalOverrideEdges = nil
+    doorDescriptions, overrideDescriptions, conditionalDescriptions = nil, nil, nil
 end
 
 Edges.IsOpenDoor = isOpenDoorEdge

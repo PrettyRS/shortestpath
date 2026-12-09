@@ -2,8 +2,8 @@ name: Update collision data
 
 on:
   schedule:
-    # Mondays after the usual game update; GitHub schedules use UTC.
-    - cron: '17 18 * * 1'
+    # Tuesday mornings, allowing overnight for Monday's game update; GitHub schedules use UTC.
+    - cron: '17 6 * * 2'
   workflow_dispatch:
     inputs:
       cache_id:

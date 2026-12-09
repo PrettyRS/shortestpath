@@ -1,3 +1,5 @@
+local Requirements = require("src/transports/requirements")
+
 local Registry = {}
 
 local providers = {}
@@ -23,9 +25,17 @@ end
 
 function Registry.GetSources(context)
     local sources = {}
+    local request
     for _, provider in ipairs(providers) do
         if not provider.IsEnabled or provider.IsEnabled(context) then
-            local provided = provider.GetSources(context) or {}
+            if not request then
+                request = {}
+                for key, value in pairs(context) do
+                    request[key] = value
+                end
+                request.requirements = Requirements.ForRequest(context.options)
+            end
+            local provided = provider.GetSources(request) or {}
             for _, source in ipairs(provided) do
                 assert(
                     type(source.x) == "number" and type(source.z) == "number" and type(source.level) == "number",

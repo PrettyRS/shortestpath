@@ -40,6 +40,14 @@ function Modules.Install(env)
         end,
     }
     package.loaded["src/collision"] = {
+        Flags = require("src/collision").Flags,
+        TileData = function(x, z, level)
+            return false, env.blockedTiles[level .. ":" .. x .. ":" .. z] and 1 or 0
+        end,
+        NewContext = function(mode, requirements)
+            return { movementMode = mode, linkRequirements = requirements }
+        end,
+        StepTransition = function() return nil end,
         HasMapSquare = function() return true end,
         CanStep = function() return true end,
         NeighborMask = function(x, z, level)

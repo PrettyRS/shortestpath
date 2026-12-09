@@ -142,7 +142,7 @@ end
 
 function SpiritTrees.GetSources(context)
     local options = context.options
-    local completed = Requirements.CompletedQuests(options)
+    local completed = (context.requirements or Requirements).CompletedQuests(options)
     if not hasCompleted(completed, "Tree Gnome Village") then return {} end
 
     local origins, destinations = availableDestinations(options, completed)
