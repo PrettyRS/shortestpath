@@ -1,7 +1,8 @@
 # Shortest Path
 
-A plugin that draws an in-world breadcrumb route to a destination selected on RuneScape's world map. Other plugins can also use its routefinder API.
+A plugin that draws an in-world breadcrumb route to a destination selected on RuneScape's world map. Other plugins can also use its routefinder and collision APIs.
 
+<<<<<<< HEAD
 Player-anchored route suggestions show item icons for item teleports and spell icons from the spellbook for teleport spells and lodestones. Suggestions without an available icon remain text-only.
 
 Surface-map targeting calibrates from the visible player pin. When Surface opens at 75% zoom without a visible pin, it instead assumes the full native map canvas centre is tile (3231,3229), including when the player is underground. The legend-clipped hover area does not define this default centre. These default-view picks and offscreen picks are labelled `[approximate]`. Pan and zoom estimates can disagree with native imagery until the pin returns; context changes invalidate the estimate rather than assuming the default centre again.
@@ -27,3 +28,6 @@ Route results contain `mode`, `nodes`, `destination`, `resolvedDestination` and 
 For a moving shape, start a walking job from its current tile to a sampled player source tile, step it over ticks, then animate adjacent returned nodes. When the target tile changes, cancel the old job and restart from the shape's updated tile; ignore obsolete results. Consumers own target sampling, speed, interpolation and repathing. Expansion budgets bound walking work (or warmup rows), not wall-clock time: transport selection, lazy decoding and result reconstruction are synchronous.
 
 Find out more about the api at https://j3.gg
+=======
+Find out more about the api at https://j3.gg
+>>>>>>> 62b9ab3e12fb1615c8e2d01d9237e6d9a49371d1
