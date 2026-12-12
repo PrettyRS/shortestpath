@@ -17,25 +17,9 @@ function Client.Install(env)
     env.failureMessages = {}
     env.destinationReachedCount = 0
     env.calculationIndicatorActive = false
-    env.menuInspectionLogs = {}
-    env.poiTrackingLogs = {}
-    env.mapTreeReads = 0
-    env.mapViewportQueries = 0
-    env.selectorDiagnosticRequests = {}
-    log = function(message)
-        if message:find("[ShortestPath map inspect] ", 1, true) then
-            env.menuInspectionLogs[#env.menuInspectionLogs + 1] = message
-        end
-        if message:lower():find("poi", 1, true) then
-            env.poiTrackingLogs[#env.poiTrackingLogs + 1] = message
-        end
-    end
-    Mouse = { GetPosition = function() return nil end }
-    env.persistentValues = {
-        mapDiagnosticLandmarks = false,
-        mapDiagnosticMenu = true,
-        mapDiagnosticTrace = "invalid",
-    }
+    env.logs = {}
+    log = function(message) env.logs[#env.logs + 1] = message end
+    env.persistentValues = {}
     PersistentDB = {
         GetBool = function(_, key) return env.persistentValues[key] end,
         SetBool = function(_, key, value)
@@ -139,27 +123,21 @@ function Client.Install(env)
         Logic = eventType(),
         ServerLogic = eventType(),
         Draw = eventType(),
-        MiniMenuOpened = eventType(),
         MiniMenuReady = eventType(),
-        KeyDown = eventType(),
         SettingsLayerReady = eventType(),
         InventoryAdded = eventType(),
         InventoryUpdated = eventType(),
         InventoryRemoved = eventType(),
     }
-    GameKey = { F8 = 8 }
-    ModifierKey = { CONTROL = 2, SHIFT = 1 }
 
     id = {
         Component = setmetatable({
             TOPLEVEL_V2_WINDOW_ABILITY_BOOK_MAGIC__ABILITIES_LAYER = 1,
-            WORLDMAP_V2__GAME_WORLD = 1421 << 16,
         }, {
             __pairs = function()
                 return next,
                     {
                         [1] = "TOPLEVEL_V2_WINDOW_ABILITY_BOOK_MAGIC__ABILITIES_LAYER",
-                        [1421 << 16] = "WORLDMAP_V2__GAME_WORLD",
                     },
                     nil
             end,
@@ -200,10 +178,6 @@ function Client.Install(env)
         },
         Interfaces = {
             GetComponent = function(_, componentID)
-                if componentID == id.Component.WORLDMAP_V2__GAME_WORLD then
-                    env.mapViewportQueries = env.mapViewportQueries + 1
-                    return env.mapViewport
-                end
                 if componentID == id.Component.TOPLEVEL_V2_WINDOW_ABILITY_BOOK_MAGIC__ABILITIES_LAYER then
                     return {
                         IterateDynamicComponents = function(_, callback)
@@ -229,19 +203,6 @@ function Client.Install(env)
                 return nil
             end,
         },
-    }
-    env.mapViewport = {
-        interfaceID = 1421,
-        staticID = 0,
-        categoryID = -1,
-        dynamicID = -1,
-        type = ui.ComponentType.LAYER,
-        xyGlobal = { x = 0, y = 32 },
-        width = 3440,
-        height = 1408,
-        visibleGlobal = false,
-        IterateStaticComponents = function() end,
-        IterateDynamicComponents = function() end,
     }
 end
 return Client

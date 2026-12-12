@@ -21,10 +21,7 @@ do
     h.approximate(0, 0)
     var.VarClient.WORLDMAP_ZOOM.value = 50
     h.hoverAt(800, 400)
-    assert(
-        h.request(1).entryCount == 1
-            and h.plugin:GetDiagnostic(true, false):find("projected tile outside world bounds", 1, true)
-    )
+    assert(h.request(1).entryCount == 1, "projected tiles outside world bounds must not become destinations")
 
     -- Prifddinas opens at 100% with no pin when the player is elsewhere.
     -- Replay the native geometry and stale player/focus from the supplied capture.

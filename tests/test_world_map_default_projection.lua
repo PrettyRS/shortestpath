@@ -26,7 +26,6 @@ do
         local initial = h.expectTarget(625, 332, 3231, 3229, 2, 1.5, nil, true)
         assert(initial.args[2].x == 3231 and initial.args[2].z == 3229 and initial.args[2].level == 0)
         local defaultCanvas = h.mark(initial, 625, 332)
-        assert(h.traceHas("default-center", "approximate"))
         local clears = defaultCanvas.clears
         local initialAllocations = h.allocations
         for _ = 1, 24 do
@@ -114,14 +113,8 @@ do
         -- At the old projection's (3299,3220) tile centre, target the measured
         -- intended tile (3307,3231), with the same picking/drawing transform.
         h.mark(h.expectTarget(1948, 730, 3307, 3231, nil, nil, nil, true), 1948, 730)
-        local canvasDiagnostic = h.plugin:GetDiagnostic(true, false)
-        assert(
-            canvasDiagnostic:find("origin=(2657.667,3474.333) units=3.000", 1, true)
-                and canvasDiagnostic:find("calibration=default-canvas-center", 1, true)
-        )
         h.startCold(nil, nil, function() var.VarClient.WORLDMAP_ZOOM.value = 75 end)
         h.expectTarget(800, 400, 3200, 3500)
-        assert(h.plugin:GetDiagnostic(true, false):find("calibration=player-pin", 1, true))
         h.startCold(nil, nil, function()
             var.VarClient.WORLDMAP_ZOOM.value = 75
             h.interface.canvas = nil

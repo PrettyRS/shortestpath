@@ -9,7 +9,6 @@ do
     h.sprite.spriteID = 22448
     local lost = h.approximate(3200, 3500)
     assert(lost.args[2] == calibrated.args[2] and h.allocations == before)
-    assert(h.plugin:GetDiagnostic(true, false):find("reason=ready (approximate)", 1, true))
     h.sprite.spriteID = 22446
     assert(h.expectTarget(800, 400, 3200, 3500).args[2] == calibrated.args[2] and h.allocations == before)
     -- A recognized real pin outside the viewport is also not a geographic anchor.
@@ -24,31 +23,15 @@ do
     local frozenEstimate = h.approximate(3244, 3483)
     assert(frozenEstimate.args[2].x == 3244 and frozenEstimate.args[2].z == 3483 and frozenEstimate.args[2].level == 0)
     local canvas = h.mark(frozenEstimate, 801, 400)
-    assert(h.traceHas("zoom-start", "pin") and h.traceHas("zoom-estimate", "approximate"))
-    assert(
-        h.plugin
-            :GetDiagnostic(true, false)
-            :find("origin=(2843.750,3683.000) units=2.000 zoomPivot=viewport-center", 1, true)
-    )
     local clears = canvas.clears
     for _ = 1, 24 do
         Event.Logic.Fire()
         assert(h.approximate(3244, 3483).args[2] == frozenEstimate.args[2])
     end
-    assert(canvas.clears == clears and h.plugin.trace.count <= 16)
-    local stableTrace = h.plugin:GetDiagnostic(false, true)
-    for _ = 1, 20 do
-        Event.Logic.Fire()
-        h.approximate(3244, 3483)
-    end
-    assert(
-        h.plugin:GetDiagnostic(false, true) == stableTrace,
-        "stable frames must stop recording after the diagnostic sampling window"
-    )
+    assert(canvas.clears == clears, "stable frames must reuse the existing overlay draw commands")
     h.gesture(h.wheelHook, 800, 400, h.viewport)
     h.gesture(h.wheelHook, 800, 400)
     assert(h.approximate(3244, 3483).args[2] == frozenEstimate.args[2] and canvas.clears == clears)
-    assert(h.traceHas("wheel", "approximate"))
 
     -- Pin correction continues after the percentage is unchanged.
     h.sprite.spriteID = 22446
@@ -56,7 +39,6 @@ do
         h.sprite.xyGlobal.x, h.sprite.xyGlobal.y = 754.5 + 2 * i, 364.5 + 2 * i
         h.mark(h.expectTarget(800, 400, 3210 - i, 3495 + i), 800, 400)
     end
-    assert(h.traceHas("anchor", "approximate"), "pin reacquisition must preserve a pre-correction sample")
     h.selectEntry(frozenEstimate)
     assert(
         h.selected[#h.selected] == frozenEstimate.args[2]
@@ -115,29 +97,20 @@ do
     h.gesture(h.releaseHook, 840, 390, h.viewport)
     h.mark(h.approximate(3231, 3483), 801, 400)
 
-    -- Wheel delivery preserves the starting sample; duplicate notifications
-    -- cannot create extra zoom-estimate samples or apply geometry twice.
+    -- Duplicate wheel notifications must leave the estimated destination at
+    -- the same tile after the native zoom changes.
     h.startCold()
     h.expectTarget(800, 400, 3200, 3500)
     h.sprite.spriteID = 22448
     h.gesture(h.wheelHook, 800, 400)
     h.gesture(h.wheelHook, 800, 400, h.viewport)
     var.VarClient.WORLDMAP_ZOOM.value = 50
-    h.approximate(3244, 3483)
-    local estimates = 0
-    for _ = 1, 24 do
-        Event.Logic.Fire()
-        h.approximate(3244, 3483)
-    end
-    for line in h.plugin:GetDiagnostic(false, true):gmatch("[^\n]+") do
-        if line:find("phase=zoom-estimate", 1, true) then
-            estimates = estimates + 1
-            assert(line:find("mode=approximate", 1, true))
-        end
-    end
-    assert(estimates == 1 and h.traceHas("wheel", "pin") and h.plugin.trace.count <= 16)
-
-    -- Without the default opening zoom, cold arrows and absent/malformed
+    local zoomed = h.approximate(3244, 3483)
+    Event.Logic.Fire()
+    assert(
+        h.approximate(3244, 3483).args[2] == zoomed.args[2],
+        "duplicate wheel notifications must not shift a stable projected destination"
+    )
 end
 
 print("cold_start passed")

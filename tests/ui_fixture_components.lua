@@ -26,7 +26,6 @@ function Components.Install(h)
             text = 28,
             checkbox = 44,
             slider = 40,
-            button = 44,
             combo = 40,
             collapse = 36,
             tabs = options.height,
@@ -102,11 +101,6 @@ function Components.Install(h)
         function host:AddSlider(options)
             h.sliderOptions = options
             return addFlowComponent(self, "slider", options)
-        end
-        function host:AddSimpleButton(label, callback, options)
-            local component = addFlowComponent(self, "button", options)
-            h.buttons[label] = { callback = callback, owner = self, component = component }
-            return component
         end
         function host:AddCollapseButton(label, options)
             local section = flowHost(0, false)

@@ -22,7 +22,7 @@ local function testItemSettingsControls()
     assert(h.settingsCheckboxes.items.choice.text == "Use teleport items")
     assert(h.settingsCheckboxes.items.options.tooltip == "Uses teleport items in your backpack or worn equipment.")
     assert(h.settingsCheckboxes.items.choice.selected)
-    assert(#h.settingsTitles == 4, "settings have four tabbed sections")
+    assert(#h.settingsTitles == 3, "settings have three tabbed sections")
     h.settingsCheckboxes.items.options.onChange(nil, {})
     assert(h.changedTransportSettings.items == false)
     local captions = {}

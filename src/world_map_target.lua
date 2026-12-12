@@ -8,27 +8,17 @@ function Target.new()
     return setmetatable({}, Target)
 end
 
-function Target:_Unavailable(reason)
-    self.reason = reason
-    return nil
-end
-
 function Target:Resolve(projection, viewport)
-    if not viewport then return self:_Unavailable("map viewport unavailable") end
-    if not Mouse.IsAvailable() then return self:_Unavailable("mouse unavailable") end
-    if not Player.IsAvailable() then return self:_Unavailable("player unavailable") end
-    if not projection.scaleX or not projection.scaleY then return self:_Unavailable("no native hover calibration") end
-    if not viewport.isMouseOver then return self:_Unavailable("native map not hovered") end
+    if not viewport or not Mouse.IsAvailable() or not Player.IsAvailable() then return nil end
+    if not projection.scaleX or not projection.scaleY or not viewport.isMouseOver then return nil end
     local mouse = Mouse.GetPosition()
-    if not mouse then return self:_Unavailable("mouse position unavailable") end
+    if not mouse then return nil end
     local origin = viewport.xyGlobal
     local x, y = mouse.x / projection.scaleX - origin.x, mouse.y / projection.scaleY - origin.y
     if x < 0 or y < 0 or x >= viewport.width or y >= viewport.height then
-        return self:_Unavailable("pointer outside map bounds")
+        return nil
     end
-    if not projection.mapX then
-        return self:_Unavailable(projection.projectionReason or "map calibration unavailable")
-    end
+    if not projection.mapX then return nil end
     local mapX, mapZ = projection.nativeMapX or projection.mapX, projection.nativeMapZ or projection.mapZ
     local targetX = math.floor(mapX + mouse.x / projection.scaleX / projection.mapUnits + 0.5)
     local targetZ = math.floor(mapZ - mouse.y / projection.scaleY / projection.mapUnits + 0.5)
@@ -38,10 +28,10 @@ function Target:Resolve(projection, viewport)
         or targetZ < Coordinates.MIN_WORLD_COORDINATE
         or targetZ > Coordinates.MAX_WORLD_COORDINATE
     then
-        return self:_Unavailable("projected tile outside world bounds")
+        return nil
     end
     local sourceX, sourceZ, sourceLevel = MapCoordinates.FromMap(targetX, targetZ, projection.map)
-    if not sourceX then return self:_Unavailable("projected tile outside selected map") end
+    if not sourceX then return nil end
     local tileChanged = targetX ~= self.cachedX or targetZ ~= self.cachedZ or projection.map ~= self.cachedMap
     if tileChanged then
         self.cachedX, self.cachedZ, self.cachedMap = targetX, targetZ, projection.map

@@ -34,7 +34,6 @@ function Modules.Install(env)
                 SetPathCalculationActive = function(_, active)
                     env.calculationIndicatorActive = active
                 end,
-                SetMenuInspectionStatus = function(_, text) env.menuInspectionStatus = text end,
                 Destroy = function() end,
             }
         end,
@@ -75,14 +74,6 @@ function Modules.Install(env)
         new = function(onDestination)
             env.nativeMapSelect = onDestination
             return {
-                GetDiagnostic = function(_, includeStatus, includeTrace)
-                    env.selectorDiagnosticRequests[#env.selectorDiagnosticRequests + 1] =
-                        { includeStatus, includeTrace }
-                    local lines = {}
-                    if includeStatus then lines[#lines + 1] = "fixture selector" end
-                    if includeTrace then lines[#lines + 1] = "trace fixture" end
-                    return table.concat(lines, "\n")
-                end,
                 SetPath = function(_, coordinate, route, transitions, cursor)
                     env.mapDestination, env.mapRoute, env.mapTransitions, env.mapCursor =
                         coordinate, route, transitions, cursor

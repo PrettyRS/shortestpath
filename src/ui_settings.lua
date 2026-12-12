@@ -1,5 +1,4 @@
 local ItemTeleports = require("src/ui_item_teleports")
-local Diagnostics = require("src/ui_diagnostics_tab")
 
 local Settings = {}
 Settings.__index = Settings
@@ -91,10 +90,7 @@ local function teleportDistanceLabel(value)
 end
 
 function Settings.new(callbacks)
-    return setmetatable(
-        { callbacks = callbacks, menuInspectionStatus = "", items = ItemTeleports.new(callbacks) },
-        Settings
-    )
+    return setmetatable({ callbacks = callbacks, items = ItemTeleports.new(callbacks) }, Settings)
 end
 
 function Settings:_AddToggles(page, descriptors)
@@ -129,12 +125,10 @@ function Settings:Mount(panel)
         { text = "Teleports" },
         { text = "Passages" },
         { text = "Transports" },
-        { text = "Diagnostics" },
     }, { height = math.max(80, panel.height - 20) })
     local teleports = self.tabs:GetPage(1)
     local passages = self.tabs:GetPage(2)
     local transports = self.tabs:GetPage(3)
-    local diagnostics = self.tabs:GetPage(4)
 
     teleports:AddTitle("Teleports")
     local minimumTeleportDistance = 0
@@ -169,9 +163,6 @@ function Settings:Mount(panel)
     self.items:AddPassages(passages)
     transports:AddTitle("Transports")
     self:_AddToggles(transports, TRANSPORT_TOGGLES)
-    local built = Diagnostics.Build(diagnostics, self.callbacks, self.menuInspectionStatus)
-    self.menuInspectionText = built.statusText
-    self.diagnosticFilterToggles = built.filterToggles
 end
 
 function Settings:CheckResize()
@@ -190,11 +181,6 @@ function Settings:CheckResize()
     end
 end
 
-function Settings:SetInspectionStatus(text)
-    self.menuInspectionStatus = text
-    if self.menuInspectionText then self.menuInspectionText.content = text end
-end
-
 function Settings:Refresh()
     self.items:Refresh()
 end
@@ -210,8 +196,6 @@ function Settings:Destroy()
     self.tabs = nil
     self.teleportDistanceText = nil
     self.teleportDistanceSlider = nil
-    self.menuInspectionText = nil
-    self.diagnosticFilterToggles = nil
 end
 
 return Settings

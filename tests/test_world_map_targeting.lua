@@ -59,7 +59,6 @@ table.remove(h.selected)
 h.iteratorReportsVisibility = false
 h.expectTarget(1498, 532, 3210, 3400, 1.5, 2.25)
 h.iteratorReportsVisibility = true
-assert(h.plugin:GetDiagnostic():find("reason=ready", 1, true))
 h.expectTarget(1498, 532, 3210, 3400, 2, 1.25)
 
 local allocationsBefore = h.allocations

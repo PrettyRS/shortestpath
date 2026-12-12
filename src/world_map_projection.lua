@@ -7,8 +7,8 @@ local CANVAS_ID = id.Component.WORLDMAP_V2__GAME_WORLD
 local Projection = {}
 Projection.__index = Projection
 
-function Projection.new(trace)
-    local self = setmetatable({ trace = trace }, Projection)
+function Projection.new()
+    local self = setmetatable({}, Projection)
     self.findPin = function(component) return self:_FindPin(component) end
     return self
 end
@@ -17,7 +17,7 @@ function Projection:SetMap(map)
     self.map = map
 end
 
-function Projection:Reset(reason)
+function Projection:Reset()
     self.mapX, self.mapZ, self.mapUnits = nil, nil, nil
     self.nativeMapX, self.nativeMapZ = nil, nil
     self.mapAnchorX, self.mapAnchorZ, self.mapMotionX, self.mapMotionY = nil, nil, nil, nil
@@ -28,7 +28,6 @@ function Projection:Reset(reason)
     self.defaultCanvasX, self.defaultCanvasY = nil, nil
     self.defaultCanvasWidth, self.defaultCanvasHeight = nil, nil
     self.projectionMode = "unavailable"
-    self.projectionReason = reason
 end
 
 local function rebaseProjection(self, mapX, mapZ, units)
@@ -62,7 +61,7 @@ end
 function Projection:Update(interface, viewport, initial)
     local player, zoom, focus = Variables.Read()
     if not Variables.IsPlayer(player) or type(zoom) ~= "number" or zoom <= 0 or zoom == math.huge or zoom ~= zoom then
-        self:Reset("invalid player coordinate or zoom")
+        self:Reset()
         return
     end
     local origin = viewport.xyGlobal
@@ -75,7 +74,7 @@ function Projection:Update(interface, viewport, initial)
             or self.viewportHeight ~= viewport.height
         )
     then
-        self:Reset("map geometry changed; recenter player")
+        self:Reset()
     end
     self.viewportX, self.viewportY = origin.x, origin.y
     self.viewportWidth, self.viewportHeight = viewport.width, viewport.height
@@ -84,7 +83,7 @@ function Projection:Update(interface, viewport, initial)
         focusX, focusZ, focusLevel = focus.x, focus.z, focus.level
     end
     if self.focusKnown and (self.focusX ~= focusX or self.focusZ ~= focusZ or self.focusLevel ~= focusLevel) then
-        self:Reset("map focus changed; recenter player")
+        self:Reset()
     end
     self.focusKnown = true
     self.focusX, self.focusZ, self.focusLevel = focusX, focusZ, focusLevel
@@ -125,7 +124,7 @@ function Projection:Update(interface, viewport, initial)
             or canvas.width <= 0
             or canvas.height <= 0
         then
-            self:Reset("native map canvas unavailable; recenter player")
+            self:Reset()
             return
         end
         canvasOrigin = canvas.xyGlobal
@@ -138,7 +137,7 @@ function Projection:Update(interface, viewport, initial)
                 or self.defaultCanvasHeight ~= canvas.height
             )
         then
-            self:Reset("native map canvas geometry changed; recenter player")
+            self:Reset()
             return
         end
     end
@@ -155,45 +154,37 @@ function Projection:Update(interface, viewport, initial)
         self.defaultCanvasWidth, self.defaultCanvasHeight = canvas.width, canvas.height
         rebaseProjection(self, self.map.defaultX - cx / units, self.map.defaultZ + cy / units, units)
         self.defaultProjection, self.tracked = true, true
-        self.projectionMode, self.projectionReason = "approximate", nil
-        self.trace:Record(self, "default-center", nil, nil, nil, true)
+        self.projectionMode = "approximate"
         return
     end
     if not pinLayerAvailable and not self.defaultProjection then
-        self:Reset("player pin layer unavailable")
+        self:Reset()
         return
-    end
-    if visiblePin and not self.panX and self.tracked and self.trace.initial then
-        -- Measure the prediction before any scale or pin correction rebases it.
-        self.trace:Record(self, "anchor")
     end
     if oldUnits and units ~= oldUnits then
         if visiblePin then
-            if self.trace.initial then self.trace:Record(self, "zoom-change") end
             rebaseProjection(self, self.nativeMapX, self.nativeMapZ, units)
             self.defaultProjection = false
         elseif oldMapX and (self.arrow or self.pinX or self.defaultProjection) then
-            if not self.trace.initial then self.trace:Record(self, "zoom-start", nil, nil, nil, true) end
             -- Heuristic only: native translation after zoom is unobservable.
             local cx, cy = origin.x + viewport.width / 2, origin.y + viewport.height / 2
             rebaseProjection(self, oldMapX + cx / oldUnits - cx / units, oldMapZ - cy / oldUnits + cy / units, units)
             self.tracked = true
-            self.projectionMode, self.projectionReason = "approximate", nil
-            self.trace:Record(self, "zoom-estimate")
+            self.projectionMode = "approximate"
         end
     end
     if visiblePin and not self.panX then
         rebaseProjection(self, self.nativeMapX, self.nativeMapZ, units)
         self.defaultProjection, self.tracked = false, false
-        self.projectionMode, self.projectionReason = "pin", nil
+        self.projectionMode = "pin"
         return
     end
     if not self.mapX or (not visiblePin and not (self.arrow or self.pinX or self.defaultProjection)) then
-        self:Reset("no tracked map calibration; recenter player")
+        self:Reset()
         return
     end
     if not visiblePin then self.tracked = true end
-    self.projectionMode, self.projectionReason = visiblePin and "pin" or "approximate", nil
+    self.projectionMode = visiblePin and "pin" or "approximate"
 end
 
 function Projection:Origin()
@@ -227,7 +218,6 @@ function Projection:BeginPan(absX, absY)
 end
 
 function Projection:MovePan(absX, absY)
-    local dx, dy = absX - self.panX, absY - self.panY
     self.mapMotionX = self.panBaseMotionX + absX - self.panStartX
     self.mapMotionY = self.panBaseMotionY + absY - self.panStartY
     -- Raster origins move in whole tiles. Keep the unrounded displacement
@@ -235,7 +225,6 @@ function Projection:MovePan(absX, absY)
     self.mapX = self.mapAnchorX - math.ceil(self.mapMotionX / self.mapUnits)
     self.mapZ = self.mapAnchorZ + math.ceil(self.mapMotionY / self.mapUnits)
     self.panX, self.panY = absX, absY
-    return dx ~= 0 or dy ~= 0
 end
 
 function Projection:EndPan()
@@ -249,7 +238,7 @@ function Projection:Detach()
     self:ClearScale()
     self.viewportX, self.viewportY, self.viewportWidth, self.viewportHeight = nil, nil, nil, nil
     self.focusKnown = false
-    self:Reset("map closed")
+    self:Reset()
 end
 
 return Projection

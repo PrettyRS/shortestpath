@@ -48,10 +48,6 @@ function RoutefinderUI:RefreshItemTeleportSettings()
     self.settings:Refresh()
 end
 
-function RoutefinderUI:SetMenuInspectionStatus(text)
-    self.settings:SetInspectionStatus(text)
-end
-
 function RoutefinderUI:SetLodestoneInstruction(name, iconSpriteID)
     self:SetTransportInstruction("Use the " .. tostring(name) .. " lodestone", nil, iconSpriteID)
 end

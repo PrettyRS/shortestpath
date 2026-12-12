@@ -20,105 +20,13 @@ h.sprite.xyGlobal.x, h.sprite.xyGlobal.y = oldPinX, oldPinY
 h.expectTarget(1492, 532, 3210, 3400)
 h.gesture(h.clickHook, 1492, 532)
 -- Deliberately move the native pin differently from the input estimate.
--- The trace must retain that disagreement rather than logging the corrected
--- origin and making every prediction appear accurate.
 h.sprite.xyGlobal.x, h.sprite.xyGlobal.y = oldPinX + 12, oldPinY - 6
 h.gesture(h.holdHook, 1507, 529)
 h.expectTarget(1507, 529, 3211, 3399)
-local holdMeasurement
-for line in h.plugin:GetDiagnostic():gmatch("[^\n]+") do
-    if line:find("phase=hold", 1, true) then holdMeasurement = line end
-end
-assert(
-    holdMeasurement
-        and holdMeasurement:find("inputUI=(1507.000,529.000)", 1, true)
-        and holdMeasurement:find("mouseUI=(1507.000,529.000)", 1, true)
-        and holdMeasurement:find("pinUI=(1473.500,526.500)", 1, true)
-        and holdMeasurement:find("errorUI=(3.000,3.000)", 1, true),
-    "gesture measurements must expose native-versus-predicted movement in the same UI units"
-)
 h.gesture(h.releaseHook, 1510, 530)
 Event.Logic.Fire()
-local anchorMeasurement
-for line in h.plugin:GetDiagnostic():gmatch("[^\n]+") do
-    if line:find("phase=anchor", 1, true) then anchorMeasurement = line end
-end
-assert(
-    anchorMeasurement and anchorMeasurement:find("errorUI=(6.000,6.000)", 1, true),
-    "recalibration must preserve the residual from before the native anchor overwrote the estimate"
-)
-local fullDiagnostic = h.plugin:GetDiagnostic()
-local statusOnly = h.plugin:GetDiagnostic(true, false)
-local traceOnly = h.plugin:GetDiagnostic(false, true)
-local countersOnly = h.plugin:GetDiagnostic(false, false)
-assert(
-    fullDiagnostic:find("reason=", 1, true)
-        and fullDiagnostic:find("phase=hold", 1, true)
-        and fullDiagnostic:find("phase=anchor", 1, true),
-    "default diagnostics must preserve status and the recorded gesture trace"
-)
-assert(
-    statusOnly:find("projection=", 1, true)
-        and statusOnly:find("reason=", 1, true)
-        and not statusOnly:find("trace phase=", 1, true)
-        and not statusOnly:find("\n", 1, true),
-    "status-only diagnostics must not format recorded trace samples"
-)
-assert(
-    traceOnly:find("phase=hold", 1, true)
-        and traceOnly:find("phase=anchor", 1, true)
-        and not traceOnly:find("menuEvents=", 1, true)
-        and not traceOnly:find("projection=", 1, true)
-        and not traceOnly:find("reason=", 1, true),
-    "trace-only diagnostics must contain recorded measurements without status"
-)
-assert(countersOnly == "", "disabling status and trace must yield no selector diagnostic output")
-local originalGetInterface, originalTrace, originalTraceCount =
-    ui.Interfaces.GetInterface, h.plugin.trace.samples, h.plugin.trace.count
-ui.Interfaces.GetInterface = function() error("disabled status must not query the native map") end
-h.plugin.trace.samples = setmetatable({}, {
-    __index = function() error("disabled trace must not read recorded samples") end,
-})
-h.plugin.trace.count = 1
-assert(
-    h.plugin:GetDiagnostic(false, false) == "",
-    "all disabled diagnostics must skip both native status and trace access"
-)
-ui.Interfaces.GetInterface = originalGetInterface
-assert(
-    h.plugin:GetDiagnostic(true, false) == statusOnly,
-    "status-only diagnostics must skip even malformed recorded samples"
-)
-h.plugin.trace.samples, h.plugin.trace.count = originalTrace, originalTraceCount
 h.sprite.xyGlobal.x, h.sprite.xyGlobal.y = oldPinX, oldPinY
 h.expectTarget(1492, 532, 3210, 3400)
-assert(h.interface.canvas.hooks[h.wheelHook].callback(h.interface.canvas, -1) == true)
-var.VarClient.WORLDMAP_ZOOM.value = 100
-h.sprite.xyGlobal.x, h.sprite.xyGlobal.y = oldPinX - 6, oldPinY - 7
-Event.Logic.Fire()
--- Zoom geometry can keep changing after the zoom variable has reached its
--- target. Preserve the starting state and the latest native frames, even
--- after the history wraps and the initial settling interval has elapsed.
-for _ = 1, 20 do
-    h.sprite.xyGlobal.x, h.sprite.xyGlobal.y = h.sprite.xyGlobal.x - 1, h.sprite.xyGlobal.y + 0.5
-    Event.Logic.Fire()
-end
-local zoomMeasurement, latestFrame
-for line in h.plugin:GetDiagnostic():gmatch("[^\n]+") do
-    if line:find("phase=wheel", 1, true) then zoomMeasurement = line end
-    if line:find("phase=frame", 1, true) then latestFrame = line end
-end
-assert(
-    zoomMeasurement
-        and zoomMeasurement:find("zoom=75.000", 1, true)
-        and zoomMeasurement:find("pinUI=(1461.500,532.500)", 1, true)
-        and latestFrame
-        and latestFrame:find("zoom=100.000", 1, true)
-        and latestFrame:find("pinUI=(1435.500,535.500)", 1, true),
-    "zoom measurements must retain both the initial scale and the latest native geometry in chronological order"
-)
-var.VarClient.WORLDMAP_ZOOM.value = 75
-h.sprite.xyGlobal.x, h.sprite.xyGlobal.y = oldPinX, oldPinY
 
 do
     local originalPlayer, originalFocus = playerVariable.value, var.VarClient.WORLDMAP_FOCUS.value
@@ -136,14 +44,6 @@ do
     h.sprite.xyGlobal.x, h.sprite.xyGlobal.y = 1768, 559
     h.gesture(h.holdHook, 2011, 857)
     h.gesture(h.holdHook, 2011, 857, h.viewport)
-    local measurement
-    for line in h.plugin:GetDiagnostic():gmatch("[^\n]+") do
-        if line:find("phase=hold", 1, true) then measurement = line end
-    end
-    assert(
-        measurement and measurement:find("errorUI=(0.000,0.000)", 1, true),
-        "the captured tile-snapped native pan must not retain the old (-6,-3) UI residual"
-    )
     h.gesture(h.releaseHook, 2011, 857)
     h.expectTarget(2011, 857, 3324, 3310)
 
@@ -210,7 +110,6 @@ h.sprite.spriteID = 22448
 h.gesture(h.holdHook, 1412, 552, h.viewport)
 h.gesture(h.releaseHook, 1412, 552, h.viewport)
 h.expectTarget(1532, 492, 3248, 3425, nil, nil, nil, true)
-assert(h.plugin:GetDiagnostic():find("projection=approximate", 1, true))
 var.VarClient.WORLDMAP_ZOOM.value = 50
 h.expectTarget(1492, 532, 3153, 3466, nil, nil, nil, true)
 h.selectEntry(offscreen)

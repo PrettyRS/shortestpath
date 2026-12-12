@@ -10,7 +10,6 @@ h.sprite.spriteID = 22446
 h.sprite.xyGlobal.x, h.sprite.xyGlobal.y = oldPinX, oldPinY
 var.VarClient.WORLDMAP_ZOOM.value = 75
 h.expectTarget(1492, 532, 3210, 3400)
-assert(h.plugin:GetDiagnostic():find("projection=pin", 1, true))
 h.gesture(h.clickHook, 1492, 532)
 h.sprite.spriteID = 22448
 h.gesture(h.holdHook, 1792, 682)
@@ -18,7 +17,6 @@ h.gesture(h.releaseHook, 1792, 682)
 local originalFocus = var.VarClient.WORLDMAP_FOCUS.value
 var.VarClient.WORLDMAP_FOCUS.value = { level = 0, x = 3205, z = 3400 }
 h.withheld()
-assert(h.plugin:GetDiagnostic():find("recenter player", 1, true))
 var.VarClient.WORLDMAP_FOCUS.value = originalFocus
 h.sprite.spriteID = 22446
 h.expectTarget(1492, 532, 3210, 3400)

@@ -1,4 +1,3 @@
-local Filters = require("src/world_map_diagnostic_filters")
 local PlayerSpace = require("src/runtime/player_space")
 
 local Settings = {}
@@ -26,9 +25,6 @@ function Settings.new()
     for name, default in pairs(BOOLEAN_SETTING_DEFAULTS) do
         values[name] = storedBoolean(name, default)
     end
-    for _, filter in ipairs(Filters) do
-        values[filter.key] = storedBoolean(filter.key, filter.default)
-    end
     local distance = PersistentDB:GetInt("minimumTeleportDistance")
     return setmetatable({
         values = values,
@@ -52,37 +48,6 @@ function Settings.Callbacks(app)
         if routeReason and app.native:HasDestination() then app.native:Begin(false, routeReason) end
     end
     return {
-        onInspectWorldMapMenu = function()
-            app.menuInspector:Arm()
-            app.ui:SetMenuInspectionStatus(
-                "Open the map and press Ctrl+Shift+F8 to capture the selected diagnostic sections. Pan/zoom and press again. Close the map to stop."
-            )
-        end,
-        onMeasureMapTargeting = function()
-            app.menuInspector:MeasureTargeting(function(message) app.ui:SetMenuInspectionStatus(message) end, function()
-                local player = PlayerSpace.PlayerEntity()
-                if not player or not World.IsAvailable() then return nil end
-                local coordinate, mappingReady = app.space:ToSource(player.coordGrid)
-                return mappingReady and coordinate or nil, player.coordGrid
-            end)
-        end,
-        onFindPOISprites = function()
-            app.menuInspector:FindPOISprites(function(message) app.ui:SetMenuInspectionStatus(message) end)
-        end,
-        onFindPOIDefinitions = function()
-            app.menuInspector:FindPOIDefinitions(function(message) app.ui:SetMenuInspectionStatus(message) end)
-        end,
-        onTrackFlashingPOIs = function()
-            app.menuInspector:TrackPOIs(
-                function(message)
-                    app.ui:SetMenuInspectionStatus(message)
-                end
-            )
-        end,
-        getMapDiagnosticFilter = function(key) return app.settings.values[key] end,
-        onMapDiagnosticFilterChanged = function(key, enabled)
-            setBooleanSetting(key, enabled)
-        end,
         onLodestonesChanged = function(enabled)
             setBooleanSetting("useLodestones", enabled, "lodestone setting changed")
         end,

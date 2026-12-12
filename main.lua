@@ -4,7 +4,6 @@ local DestinationHint = require("src/destination_hint")
 local ItemTeleports = require("src/transports/item_teleports")
 local WorldMap = require("src/world_map")
 local WorldMapMenu = require("src/world_map_menu")
-local WorldMapInspector = require("src/world_map_inspector")
 local Settings = require("src/runtime/settings")
 local Debug = require("src/runtime/route_debug")
 local PlayerSpace = require("src/runtime/player_space")
@@ -27,31 +26,11 @@ end)
 app.publicEvents = PublicEvents.new()
 app.ui = RoutefinderUI.new(Settings.Callbacks(app))
 app.worldMap = WorldMap.new(function(coordinate)
-    app.menuInspector:RecordDestination(coordinate)
     app.native:Find(coordinate)
 end)
 app.worldMapMenu = WorldMapMenu.new(
     function() app.native:Clear() end,
     function() return app.native:HasDestination() end
-)
-app.menuInspector = WorldMapInspector.new(
-    function(index)
-        app.ui:SetMenuInspectionStatus(
-            string.format(
-                "Captured map state #%d. Keep the map open; Ctrl+Shift+F8 captures again. Copy the console log.",
-                index
-            )
-        )
-    end,
-    function()
-        app.ui:SetMenuInspectionStatus("Map inspection stopped. Click Inspect world map to start another session.")
-    end,
-    function(includeStatus, includeTrace)
-        return app.worldMap:GetDiagnostic(includeStatus, includeTrace)
-    end,
-    function(key)
-        return app.settings.values[key]
-    end
 )
 
 local function updateCalculationIndicator()
@@ -115,7 +94,6 @@ function PluginShutdown()
     Events.Unsubscribe()
     app.worldMapMenu:Destroy()
     app.worldMap:Destroy()
-    app.menuInspector:Destroy()
     app.api:Shutdown()
     app.availability.items:Shutdown()
     app.native:Shutdown()

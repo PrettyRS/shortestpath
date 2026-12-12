@@ -26,7 +26,6 @@ h.expectTarget(1492, 532, 3210, 3400)
 
 Event.WindowSizeChanged.Fire({ newWidth = 2400, newHeight = 1200 })
 assert(h.request(1).entryCount == 1, "resize invalidates the old pixel-to-UI scale")
-assert(h.plugin:GetDiagnostic():find("no native hover calibration", 1, true))
 h.expectTarget(1492, 532, 3210, 3400, 1.25, 1.5)
 
 local previousViewport = h.viewport

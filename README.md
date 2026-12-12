@@ -8,8 +8,6 @@ Surface-map targeting calibrates from the visible player pin. When Surface opens
 
 The **Prifddinas** dropdown map supports destination selection and route previews on the city layer, including its plane-zero western corner sections. Opening it at 100% without a visible player pin uses an approximate fixed centre; a visible city player pin provides calibration. Blank space outside the map cannot be selected. Upper floors are not selectable from this flattened map.
 
-To measure a targeting error, open **Diagnostics → Measure map targeting**, then select a destination with **Set Shortest Path destination**. Close the map and walk to the tile you intended—not the plotted endpoint. Stand there and press **Ctrl+Shift+F8**. Copy the `target-compare` console lines: they include the saved selection, actual player tile, source/Surface coordinates, and signed east/north difference (intended minus selected). The sample survives route clearing. This reports an error; it does not apply calibration automatically. Starting another diagnostic cancels the measurement.
-
 ## Independent navigation API
 
 Dependent plugins can use `ShortestPath.Collision` and `ShortestPath.Search` without replacing the displayed route or emitting its lifecycle events. All functions use dot calls. Coordinates are `{x, z, level}` tables or native `CoordGrid` objects in static **source-space tiles**; X is `0..8191`, Z `0..16383`, level `0..3`. No instance-space conversion is performed.

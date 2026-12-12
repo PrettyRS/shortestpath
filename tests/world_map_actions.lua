@@ -27,7 +27,7 @@ function Actions.new(h)
         return entry
     end
     function h.queuedInput(sourceViewport, sourceCanvas)
-        local beforePan, beforeZoom, beforeHover = h.plugin.panEvents, h.plugin.zoomEvents, h.plugin.hoverEvents
+        local beforeSelections = #h.selected
         for _, hook in ipairs({ h.hoverHook, h.repeatHook, h.leaveHook, h.clickHook, h.holdHook, h.releaseHook }) do
             local event = assert(sourceViewport.hooks[hook]).callback
             assert(event(h.deadComponent, 1267, 500) == true)
@@ -37,10 +37,8 @@ function Actions.new(h)
             assert(event(h.deadComponent, 1492, 500) == true)
         end
         assert(
-            h.plugin.panEvents == beforePan
-                and h.plugin.zoomEvents == beforeZoom
-                and h.plugin.hoverEvents == beforeHover,
-            "queued input from an unavailable native map must not affect route selection"
+            h.plugin.projection.panX == nil and #h.selected == beforeSelections,
+            "queued input from an unavailable native map must not start a gesture or select a destination"
         )
     end
 
@@ -96,14 +94,6 @@ function Actions.new(h)
         local canvas = h.plugin.overlay.categoryID
             and h.viewport:GetChild(h.plugin.overlay.categoryID, h.plugin.overlay.dynamicID)
         assert(not canvas or canvas.hidden, "an unavailable projection must not display an overlay")
-    end
-    function h.traceHas(phase, mode)
-        for line in h.plugin:GetDiagnostic(false, true):gmatch("[^\n]+") do
-            if line:find("phase=" .. phase, 1, true) and line:find("mode=" .. mode, 1, true) then
-                return true
-            end
-        end
-        return false
     end
 
     return h

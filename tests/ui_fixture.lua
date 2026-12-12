@@ -1,6 +1,5 @@
 local Components = require("tests/ui_fixture_components")
 local ItemTeleportSettings = require("src/item_teleport_settings")
-local WorldMapDiagnosticFilters = require("src/world_map_diagnostic_filters")
 
 local Fixture = {}
 
@@ -12,7 +11,6 @@ function Fixture.new()
             visibleGlobal = true,
             Destroy = function() error("the native parent belongs to the client") end,
         },
-        buttons = {},
         settingsTitles = {},
         settingsCheckboxes = {},
         settingsCombos = {},
@@ -21,16 +19,9 @@ function Fixture.new()
         logicCallbacks = {},
         currentPlayerEntity = { isValid = true, position = { x = 3200.25, z = 3201.5 } },
         changedTransportSettings = {},
-        savedDiagnosticFilters = {},
-        changedDiagnosticFilters = {},
         changedItemSettings = {},
         activeCharacter = "A",
         characterSettings = { A = ItemTeleportSettings.Normalize(nil), B = ItemTeleportSettings.Normalize(nil) },
-        inspections = 0,
-        targetMeasurements = 0,
-        poiTrackingStarts = 0,
-        poiSpriteQueries = 0,
-        poiDefinitionQueries = 0,
     }
     local flowHost, overlayComponent, addFlowComponent = Components.Install(h)
     ui = {
@@ -87,7 +78,6 @@ function Fixture.new()
                 h.settingsCombos = {}
                 h.settingsTexts = {}
                 h.settingsCollapses = {}
-                h.buttons = {}
                 local instance = flowHost(options.height, options.scrollable)
                 instance.width = options.width
                 instance.resizes = 0
@@ -96,7 +86,7 @@ function Fixture.new()
                     self.resizes = self.resizes + 1
                 end
                 function instance:AddTabs(entries, tabOptions)
-                    assert(#entries == 4 and tabOptions.height > 0)
+                    assert(tabOptions.height > 0)
                     local tabs = addFlowComponent(self, "tabs", tabOptions)
                     tabs.entries, tabs.options = entries, tabOptions
                     tabs.pages = {}
@@ -168,23 +158,6 @@ function Fixture.new()
     h.RoutefinderUI = require("src/ui")
     h.view = h.RoutefinderUI.new({
         getPlayerEntity = function() return h.currentPlayerEntity end,
-        onInspectWorldMapMenu = function() h.inspections = h.inspections + 1 end,
-        onMeasureMapTargeting = function() h.targetMeasurements = h.targetMeasurements + 1 end,
-        onTrackFlashingPOIs = function() h.poiTrackingStarts = h.poiTrackingStarts + 1 end,
-        onFindPOISprites = function() h.poiSpriteQueries = h.poiSpriteQueries + 1 end,
-        onFindPOIDefinitions = function() h.poiDefinitionQueries = h.poiDefinitionQueries + 1 end,
-        getMapDiagnosticFilter = function(key)
-            local saved = h.savedDiagnosticFilters[key]
-            if saved ~= nil then return saved end
-            for _, filter in ipairs(WorldMapDiagnosticFilters) do
-                if filter.key == key then return filter.default end
-            end
-            error("unknown diagnostic filter " .. key)
-        end,
-        onMapDiagnosticFilterChanged = function(key, enabled)
-            h.changedDiagnosticFilters[#h.changedDiagnosticFilters + 1] = { key = key, enabled = enabled }
-            h.savedDiagnosticFilters[key] = enabled
-        end,
         getUseLodestones = function() return false end,
         onLodestonesChanged = function(value) h.changedTransportSettings.lodestones = value end,
         getUseSpellbookTeleports = function() return true end,
