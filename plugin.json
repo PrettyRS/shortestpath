@@ -1,0 +1,14 @@
+{
+  "name": "Shortest Path",
+  "version": "1.0.0",
+  "hasSettingsIcon": true,
+  "contactEmailAddress": "plugins@j3.gg",
+  "requiredDependencies": {
+    "prettyui": 6398181
+  },
+  "optionalDependencies": {
+    "RouteDebug": "shortestpath-debug"
+  },
+  "requiredPermissions": [],
+  "optionalPermissions": []
+}

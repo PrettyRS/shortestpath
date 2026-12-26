@@ -1,0 +1,1 @@
+return {[0]={"gggE","","",""},[3]={"ghBAfghBAfghBAfghBAfghBAfghBAfghBAfghBAfghBAfghBAfghBAfghBAfghBAfghBAfghBAfghBAfghBAfghBAfghBAfghBAfghBAfghBAfghBAfghBAfghBAfghBAfghBAfggBAgBggBAgBghBAfghBAfgtBATgggC","","",""},[4]={"gggE","","",""},[8]={"gggE","","",""},[12]={"gggE","","",""}}

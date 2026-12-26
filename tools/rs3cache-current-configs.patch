@@ -1,0 +1,273 @@
+--- a/src/types/variables.rs
++++ b/src/types/variables.rs
+@@ -6,19 +6,21 @@
+ #[cfg_attr(feature = "pyo3", pyclass(frozen, from_py_object))]
+ #[derive(Serialize, Debug, Copy, Clone, Ord, PartialOrd, Eq, PartialEq)]
+ pub struct Varbit {
+-    ///The value of the `Varbit`. Cannot be `Some(u16::MAX)`.
+-    pub val: Option<u16>,
++    ///The value of the `Varbit`. Cannot be `Some(u16::MAX)` for legacy ids or
++    ///`Some(0xFFFFFF)` for extended ids.
++    pub val: Option<u32>,
+ }
+ 
+ impl Varbit {
+-    /// Constructor for [`Varbit`]
++    /// Constructor for a 16-bit [`Varbit`].
+     pub fn new(id: u16) -> Self {
+-        if id != u16::MAX {
+-            Self { val: Some(id) }
+-        } else {
+-            Self { val: None }
+-        }
++        Self { val: (id != u16::MAX).then_some(id as u32) }
+     }
++
++    /// Constructor for a 24-bit [`Varbit`].
++    pub fn new_extended(id: u32) -> Self {
++        Self { val: (id != 0xFFFFFF).then_some(id) }
++    }
+ }
+ 
+ #[cfg(feature = "pyo3")]
+@@ -30,7 +32,7 @@
+     }
+ 
+     #[getter]
+-    fn val(&self) -> PyResult<Option<u16>> {
++    fn val(&self) -> PyResult<Option<u32>> {
+         Ok(self.val)
+     }
+ }
+@@ -73,7 +75,7 @@
+ pub enum VarpOrVarbit {
+     /// See [`Varbit`].
+     #[serde(rename = "varbit")]
+-    Varbit(u16),
++    Varbit(u32),
+     /// See [`Varp`].
+     #[serde(rename = "varp")]
+     Varp(u16),
+--- a/src/definitions/location_configs.rs
++++ b/src/definitions/location_configs.rs
+@@ -111,7 +111,13 @@
+     /// This location can have different appearances depending on a players varbits,
+     /// like the [morphs_1](LocationConfig::morphs_1) field, but with a default value.
+     pub morphs_2: Option<ExtendedLocationMorphTable>,
++    /// Extended morph table, with a 24-bit varbit and an explicit default id.
+     #[cfg(feature = "rs3")]
++    pub morphs_1_v2: Option<ExtendedLocationMorphTable>,
++    /// Extended morph table with an additional location id before the options.
++    #[cfg(feature = "rs3")]
++    pub morphs_2_v2: Option<ExtendedLocationMorphTable>,
++    #[cfg(feature = "rs3")]
+     pub unknown_93: Option<u16>,
+     #[cfg(feature = "osrs")]
+     pub sound_fade_curve: Option<SoundFade>,
+@@ -144,6 +150,16 @@
+     pub unknown_104: Option<u8>,
+     pub headmodels: Option<HeadModels>,
+     pub mapfunction: Option<u16>,
++    #[cfg(feature = "rs3")]
++    pub unknown_108: Option<bool>,
++    #[cfg(feature = "rs3")]
++    pub unknown_109: Option<bool>,
++    #[cfg(feature = "rs3")]
++    pub unknown_110: Option<bool>,
++    #[cfg(feature = "rs3")]
++    pub unknown_111: Option<bool>,
++    #[cfg(feature = "rs3")]
++    pub unknown_113: Option<u8>,
+     pub unknown_array: Option<[Option<u8>; 5]>,
+     pub member_actions: Option<[Option<JString<Bytes>>; 5]>,
+     pub unknown_159: Option<u8>,
+@@ -178,6 +194,8 @@
+     pub unknown_202: Option<u16>,
+     pub unknown_203: Option<bool>,
+     pub unknown_204: Option<Vec<Unknown204>>,
++    #[cfg(feature = "rs3")]
++    pub unknown_206: Option<Unknown206>,
+     pub model_morphs: Option<ModelMorphs>,
+     #[serde(flatten)]
+     pub params: Option<ParamTable>,
+@@ -381,6 +399,16 @@
+                     106 => loc.headmodels = Some(HeadModels::deserialize(&mut buffer)?),
+                     #[cfg(any(feature = "rs3", feature = "2009_1_shim"))]
+                     107 => loc.mapfunction = Some(buffer.try_get_u16()?),
++                    #[cfg(feature = "rs3")]
++                    108 => loc.unknown_108 = Some(true),
++                    #[cfg(feature = "rs3")]
++                    109 => loc.unknown_109 = Some(true),
++                    #[cfg(feature = "rs3")]
++                    110 => loc.unknown_110 = Some(true),
++                    #[cfg(feature = "rs3")]
++                    111 => loc.unknown_111 = Some(true),
++                    #[cfg(feature = "rs3")]
++                    113 => loc.unknown_113 = Some(buffer.try_get_u8()?),
+                     #[cfg(not(feature = "2010_1_shim"))]
+                     opcode @ 136..=140 => {
+                         let actions = loc.unknown_array.get_or_insert([None, None, None, None, None]);
+@@ -430,7 +458,15 @@
+ 
+                         loc.unknown_204 = Some(out)
+                     }
+-                    205 => loc.model_morphs = Some(ModelMorphs::deserialize(&mut buffer)?),
++                    205 => loc.model_morphs = Some(ModelMorphs::deserialize(&mut buffer, false)?),
++                    #[cfg(feature = "rs3")]
++                    206 => loc.unknown_206 = Some(Unknown206::deserialize(&mut buffer)?),
++                    #[cfg(feature = "rs3")]
++                    207 => loc.morphs_1_v2 = Some(ExtendedLocationMorphTable::deserialize_v2(&mut buffer, false)?),
++                    #[cfg(feature = "rs3")]
++                    208 => loc.morphs_2_v2 = Some(ExtendedLocationMorphTable::deserialize_v2(&mut buffer, true)?),
++                    #[cfg(feature = "rs3")]
++                    209 => loc.model_morphs = Some(ModelMorphs::deserialize(&mut buffer, true)?),
+                     249 => loc.params = Some(ParamTable::deserialize(&mut buffer)),
+                     opcode => {
+                         println!("{loc}");
+@@ -547,6 +583,9 @@
+ 
+         /// This [`LocationConfig`](super::LocationConfig)'s default id.
+         pub default: Option<IdType>,
++        /// A location id preceding the options in opcode 208.
++        #[serde(skip_serializing_if = "Option::is_none")]
++        pub unk2: Option<IdType>,
+     }
+ 
+     impl ExtendedLocationMorphTable {
+@@ -557,6 +596,12 @@
+             let varp = Varp::new(buffer.try_get_u16()?);
+ 
+             let var = VarpOrVarbit::new(varp, varbit);
++            // RS3 opcode 92 has an extra location before the counted options,
++            // followed by the default id.
++            if cfg!(feature = "rs3") {
++                let unk2 = buffer.try_get_smart32()?;
++                return Self::deserialize_rs3_options(buffer, var, unk2);
++            }
+ 
+             let default = if cfg!(all(feature = "2011_11_shim", not(feature = "2013_shim"))) {
+                 Some(buffer.try_get_u16()? as u32)
+@@ -573,7 +618,7 @@
+             let ids = iter::repeat_with(|| buffer.try_get_smart32())
+                 .take(count + 1)
+                 .collect::<Result<_, ReadError>>()?;
+-            Ok(Self { var, ids, default })
++            Ok(Self { var, ids, default, unk2: None })
+         }
+ 
+         #[cfg(all(any(feature = "osrs", feature = "legacy"), not(feature = "2011_11_shim")))]
+@@ -598,8 +643,28 @@
+             .take(count + 1)
+             .collect::<Result<_, ReadError>>()?;
+ 
+-            Ok(Self { var, ids, default })
++            Ok(Self { var, ids, default, unk2: None })
+         }
++
++        /// Opcodes 207 and 208 store a 24-bit varbit and the default after the options.
++        #[cfg(feature = "rs3")]
++        pub fn deserialize_v2(buffer: &mut Bytes, with_unk2: bool) -> Result<Self, ReadError> {
++            let varbit = Varbit::new_extended(buffer.try_get_uint(3)? as u32);
++            let varp = Varp::new(buffer.try_get_u16()?);
++            let var = VarpOrVarbit::new(varp, varbit);
++            let unk2 = if with_unk2 { buffer.try_get_smart32()? } else { None };
++            Self::deserialize_rs3_options(buffer, var, unk2)
++        }
++
++        #[cfg(any(feature = "rs3", feature = "2011_11_shim"))]
++        fn deserialize_rs3_options(buffer: &mut Bytes, var: VarpOrVarbit, unk2: Option<IdType>) -> Result<Self, ReadError> {
++            let count = buffer.try_get_unsigned_smart()? as usize;
++            let ids = iter::repeat_with(|| buffer.try_get_smart32())
++                .take(count)
++                .collect::<Result<_, ReadError>>()?;
++            let default = buffer.try_get_smart32()?;
++            Ok(Self { var, ids, default, unk2 })
++        }
+     }
+ 
+     #[cfg_attr(feature = "pyo3", pyclass(frozen, from_py_object))]
+@@ -915,6 +980,27 @@
+         }
+     }
+ 
++    /// Opaque fixed-width elements following opcode 206's declared byte length.
++    #[cfg(feature = "rs3")]
++    #[cfg_attr(feature = "pyo3", pyclass(frozen, get_all, from_py_object))]
++    #[derive(Serialize, Debug, Clone)]
++    pub struct Unknown206 {
++        pub bytelength: u16,
++        pub elements: Vec<Vec<u8>>,
++    }
++
++    #[cfg(feature = "rs3")]
++    impl Unknown206 {
++        pub fn deserialize(buffer: &mut Bytes) -> Result<Self, ReadError> {
++            let bytelength = buffer.try_get_u16()?;
++            let count = buffer.try_get_unsigned_smart()? as usize;
++            let elements = iter::repeat_with(|| buffer.try_get_array::<37>().map(Vec::from))
++                .take(count)
++                .collect::<Result<_, ReadError>>()?;
++            Ok(Self { bytelength, elements })
++        }
++    }
++
+     #[cfg(feature = "osrs")]
+     #[cfg_attr(feature = "pyo3", pyclass(frozen, from_py_object))]
+     #[derive(Serialize, Debug, Clone)]
+@@ -957,10 +1043,14 @@
+     }
+ 
+     impl ModelMorphs {
+-        pub fn deserialize(buffer: &mut Bytes) -> Result<Self, ReadError> {
++        pub fn deserialize(buffer: &mut Bytes, extended_varbit: bool) -> Result<Self, ReadError> {
+             let unk0 = buffer.try_get_u16()?;
+ 
+-            let varbit = Varbit::new(buffer.try_get_u16()?);
++            let varbit = if extended_varbit {
++                Varbit::new_extended(buffer.try_get_uint(3)? as u32)
++            } else {
++                Varbit::new(buffer.try_get_u16()?)
++            };
+             let varp = Varp::new(buffer.try_get_u16()?);
+             let var = VarpOrVarbit::new(varp, varbit);
+ 
+--- a/src/definitions/mapsquares.rs
++++ b/src/definitions/mapsquares.rs
+@@ -446,7 +446,7 @@
+         if let Some(locations) = sq.take_locations() {
+             if !locations.is_empty() {
+                 let mut file = File::create(path!(&out / format!("{i}_{j}.json"))).unwrap();
+-                let data = serde_json::to_string_pretty(&locations).unwrap();
++                let data = serde_json::to_string(&locations).unwrap();
+                 file.write_all(data.as_bytes()).unwrap();
+             }
+         }
+@@ -467,7 +467,7 @@
+         if let Some(tiles) = sq.take_tiles() {
+             if !tiles.is_empty() {
+                 let mut file = File::create(path!(&out / format!("{i}_{j}.json"))).unwrap();
+-                let data = serde_json::to_string_pretty(&tiles).unwrap();
++                let data = serde_json::to_string(&tiles).unwrap();
+                 file.write_all(data.as_bytes()).unwrap();
+             }
+         }
+--- a/rs3cache_backend/src/meta.rs
++++ b/rs3cache_backend/src/meta.rs
+@@ -210,7 +210,7 @@ impl IndexMetadata {
+ 
+         let _index_utc_stamp = if format > 5 { Some(buffer.try_get_i32()?) } else { None };
+ 
+-        let [named, hashed, sized, ..] = buffer.get_bitflags();
++        let [named, hashed, sized, uncompressed_checksums, ..] = buffer.get_bitflags();
+ 
+         let entry_count = if format >= 7 {
+             buffer.try_get_smart32()?.unwrap() as usize
+@@ -239,7 +239,7 @@ impl IndexMetadata {
+             .take(entry_count)
+             .collect::<Result<Vec<i32>, ReadError>>()?;
+ 
+-        let unknowns = if cfg!(feature = "sqlite") && sized {
++        let unknowns = if uncompressed_checksums {
+             repeat_with(|| try { Some(buffer.try_get_i32()?) })
+                 .take(entry_count)
+                 .collect::<Result<Vec<Option<i32>>, ReadError>>()?
