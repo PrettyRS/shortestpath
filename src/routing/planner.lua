@@ -150,8 +150,7 @@ function RoutePlanner.Start(startX, startZ, startLevel, targetX, targetZ, target
 
     local plan, planError, estimatedCost, chosenSource
     if #originTargets > 0 and not addedOriginSources then
-        plan, planError, estimatedCost, chosenSource =
-            directPlan, directPlanError, directBestCost, directChosenSource
+        plan, planError, estimatedCost, chosenSource = directPlan, directPlanError, directBestCost, directChosenSource
     else
         plan, planError, estimatedCost, chosenSource =
             MapLinks.FindBestPlan(sources, targetX, targetZ, targetLevel, options)

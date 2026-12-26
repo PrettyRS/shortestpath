@@ -120,14 +120,20 @@ function Events.Subscribe(app)
         app.native:OnServerTick(player, physical)
     end)
     if Event.RegionCreated then
-        Event.RegionCreated.Subscribe("routefinder_reset_region_space", function()
-            app.space:Reset()
-        end)
+        Event.RegionCreated.Subscribe(
+            "routefinder_reset_region_space",
+            function()
+                app.space:Reset()
+            end
+        )
     end
     if Event.WorldCreated then
-        Event.WorldCreated.Subscribe("routefinder_reset_world_space", function()
-            app.space:Reset()
-        end)
+        Event.WorldCreated.Subscribe(
+            "routefinder_reset_world_space",
+            function()
+                app.space:Reset()
+            end
+        )
     end
     Event.Draw.Subscribe("routefinder_draw_breadcrumbs", function(drawEvent)
         Breadcrumb.BeginFrame(drawEvent and drawEvent.timeDeltaSecs)

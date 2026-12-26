@@ -184,11 +184,8 @@ function Charter.Append(routes)
                     if destination.requiredQuest and destination.requiredQuest ~= origin.requiredQuest then
                         requiredQuests[#requiredQuests + 1] = destination.requiredQuest
                     end
-                    routes[#routes + 1] = route(
-                        "Charter ship: " .. origin.name .. " to " .. destination.name,
-                        origin,
-                        destination,
-                        {
+                    routes[#routes + 1] =
+                        route("Charter ship: " .. origin.name .. " to " .. destination.name, origin, destination, {
                             family = "charter",
                             fare = fare,
                             requiredQuests = requiredQuests,
@@ -197,8 +194,7 @@ function Charter.Append(routes)
                                 destination.name,
                                 fare
                             ),
-                        }
-                    )
+                        })
                 end
             end
         end

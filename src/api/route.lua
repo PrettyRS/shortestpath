@@ -132,15 +132,7 @@ function ApiRoute:Start(startCoordinate, targetCoordinate, options, fromPlayer, 
         plannerLinkRequirements
     )
     local function startPlanner()
-        return RoutePlanner.Start(
-            startX,
-            startZ,
-            startLevel,
-            targetX,
-            targetZ,
-            targetLevel,
-            plannerOptions
-        )
+        return RoutePlanner.Start(startX, startZ, startLevel, targetX, targetZ, targetLevel, plannerOptions)
     end
     local job, routeError
     if RoutePlanner.WarmStep(1) then

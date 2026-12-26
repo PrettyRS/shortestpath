@@ -165,11 +165,7 @@ local function updateBestFallback(job, tileKey, travelledDistance)
         job.bestFallbackKey == nil
         or remaining < job.bestFallbackDistance
         or (remaining == job.bestFallbackDistance and travelledDistance < job.bestFallbackTravelled)
-        or (
-            remaining == job.bestFallbackDistance
-            and travelledDistance == job.bestFallbackTravelled
-            and x < job.bestFallbackX
-        )
+        or (remaining == job.bestFallbackDistance and travelledDistance == job.bestFallbackTravelled and x < job.bestFallbackX)
         or (
             remaining == job.bestFallbackDistance
             and travelledDistance == job.bestFallbackTravelled
