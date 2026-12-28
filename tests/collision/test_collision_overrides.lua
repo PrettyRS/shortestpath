@@ -154,13 +154,10 @@ if os.getenv("COLLISION_FIXTURES_ONLY") ~= "1" then
                 and Collision.CanStep(gated[3], gated[4], gated[1], gated[2], 0, unlocked),
             gated[6] .. " must open in both directions when requirement is met"
         )
-        assert(
-            not Collision.CanStep(gated[1], gated[2], gated[3], gated[4], 0, {
-                movementMode = "static",
-                linkRequirements = { [gated[5]] = true },
-            }),
-            gated[6] .. " must remain blocked in static movement mode"
-        )
+        assert(not Collision.CanStep(gated[1], gated[2], gated[3], gated[4], 0, {
+            movementMode = "static",
+            linkRequirements = { [gated[5]] = true },
+        }), gated[6] .. " must remain blocked in static movement mode")
     end
 end
 

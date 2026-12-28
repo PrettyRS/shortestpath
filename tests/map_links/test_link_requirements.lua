@@ -89,8 +89,8 @@ assert(
         and LinkRequirements.Read(nil, { questPoints = 33 }).championsGuild,
     "Champions' Guild must require 33 quest points"
 )
-local previousConfig = _G.config
-_G.config = {
+local previousConfig = config
+config = {
     Quest = {
         Q1 = { name = "Quest One", questPoints = 20, hasFinishedQuest = true },
         Q2 = { name = "Quest Two", questPoints = 13, hasFinishedQuest = true },
@@ -102,18 +102,15 @@ assert(
     LinkRequirements.Read().championsGuild,
     "completed non-deprecated quests totalling 33 quest points should unlock Champions' Guild"
 )
-_G.config = {
+config = {
     Quest = {
         Q1 = { name = "Quest One", questPoints = 20, hasFinishedQuest = true },
         Q2 = { name = "Quest Two", questPoints = 12, hasFinishedQuest = true },
         Q3 = { name = "Deprecated Quest", questPoints = 10, hasFinishedQuest = true, deprecated = true },
     },
 }
-assert(
-    not LinkRequirements.Read().championsGuild,
-    "deprecated quest points must not count toward Champions' Guild"
-)
-_G.config = previousConfig
+assert(not LinkRequirements.Read().championsGuild, "deprecated quest points must not count toward Champions' Guild")
+config = previousConfig
 
 -- Composite skill + quest and skill + achievement shortcuts.
 assert(

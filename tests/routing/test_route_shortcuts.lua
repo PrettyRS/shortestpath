@@ -267,10 +267,7 @@ do
     local pipeLocked = solveRoute(2884, 9799, 0, 2894, 9799, 0, { skillLevels = { AGILITY = 69 } })
     local pipeUnlocked, pipeUnlockedJob = solveRoute(2884, 9799, 0, 2894, 9799, 0, { skillLevels = { AGILITY = 70 } })
     assert(
-        (not pipeLocked or #pipeLocked > 100)
-            and pipeUnlocked
-            and pipeUnlockedJob.linkCount == 1
-            and #pipeUnlocked < 12,
+        (not pipeLocked or #pipeLocked > 100) and pipeUnlocked and pipeUnlockedJob.linkCount == 1 and #pipeUnlocked < 12,
         "Taverley Dungeon obstacle pipe must require 70 Agility"
     )
 
