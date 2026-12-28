@@ -13,19 +13,19 @@ python3 -B -m unittest discover -s tests/tools -p 'test_*.py'
 
 ## Contributing Missing Traversable Objects
 
-Because our automated cache scans and base datasets cannot capture every requirement-gated or state-dependent object in RuneScape, coverage is inevitably incomplete. Community pull requests adding missing passages or fixing inaccurate requirements are welcome.
+Our cache scans and base data will not catch every gated door, fence, or shortcut in the game, so PRs that add missing passages or fix wrong requirements are always welcome.
 
-1. **Define or reuse a requirement ID** in `data/curated/requirements.lua` (if the passage is gated by skills, quests, achievements, or player variables).
-2. **Add or gate the passage** in the appropriate file:
-   - `data/curated/links.lua` — requirements for entries already in `data/generated/map_transports.lua`.
-   - `data/curated/collision.lua` — local collision passages (doors, gates, fences, stiles, short corridors).
-   - `data/curated/physical_links.lua` — cross-feature links missing from `data/generated/map_transports.lua`.
-   - `tools/update_traversable_locs.py` — exclude the object and regenerate `data/generated/traversable_locs.lua` if it would otherwise be auto-extracted as unconditionally open.
-3. **Verify with tests** — add coverage in `tests/map_links/test_link_requirements.lua`, `tests/collision/test_collision_overrides.lua`, or `tests/routing/test_route_shortcuts.lua`, then run both checks under [Development](#development).
-4. **Open a pull request** — keep each PR focused on one area, quest line, or related group of passages, with a short descriptive title (e.g. `Add Crafting Guild doors` or `Gate Shilo Village entrance`), and include:
-   - **Passages & coordinates:** Object name, area, exact `(x, z, level)` endpoints on both sides, and whether traversal is one-way or bidirectional.
-   - **Requirements & source:** Exact skill levels, quest state (`started` or `completed`), quest points, achievement, or variable check, backed by a RuneScape Wiki link or in-game verification.
-   - **Verification:** Confirm `bash tools/check_lua.sh` and `python3 -B -m unittest discover -s tests/tools -p 'test_*.py'` pass, plus any in-game check with requirements both unmet and met.
+1. If the passage needs a skill, quest, achievement, or player variable, reuse an existing ID or add a new one in `data/curated/requirements.lua`.
+2. Add or gate the passage in the right file:
+   - `data/curated/links.lua` for entries that already exist in `data/generated/map_transports.lua`.
+   - `data/curated/collision.lua` for local collision passages like doors, gates, fences, stiles, or short corridors.
+   - `data/curated/physical_links.lua` for cross-feature links missing from `data/generated/map_transports.lua`.
+   - `tools/update_traversable_locs.py` if the scanner would otherwise pick the object up as unconditionally open (add an exclusion and regenerate `data/generated/traversable_locs.lua`).
+3. Add tests in `tests/map_links/test_link_requirements.lua`, `tests/collision/test_collision_overrides.lua`, or `tests/routing/test_route_shortcuts.lua`, and run the checks under [Development](#development).
+4. Open a pull request focused on a single area, quest line, or related group of passages, with a short title like `Add Crafting Guild doors` or `Gate Shilo Village entrance`. In the PR description, include:
+   - The object name, area, `(x, z, level)` coordinates on both sides, and whether it works one-way or both ways.
+   - The exact requirements (skill levels, quest started or completed, quest points, achievements, or variables), plus a Wiki link or note from testing in-game.
+   - Confirmation that the checks under [Development](#development) pass, and any in-game test results with requirements met and unmet.
 
 ## LLM usage policy
 
