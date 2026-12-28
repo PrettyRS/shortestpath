@@ -15,7 +15,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
-from render_map_preview import CollisionReader, render_passage_preview  # noqa: E402
+from render_map_preview import CollisionReader, RS3TileSource, render_passage_preview  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 COMMENT_MARKER = "<!-- traversable-objects-review -->"
@@ -408,15 +408,22 @@ def diff_snapshots(base: dict, head: dict) -> dict:
         if base_reqs[k] != head_reqs[k]
     ]
 
-    def diff_corridors(key: str, fields: tuple[str, ...]) -> tuple[list[dict], list[dict]]:
+    def diff_corridors(
+        key: str, fields: tuple[str, ...], *, force_bidirectional: bool = False
+    ) -> tuple[list[dict], list[dict]]:
         b_map = collapse_directional(base[key], fields)
         h_map = collapse_directional(head[key], fields)
         added = [h_map[k] for k in sorted(h_map.keys() - b_map.keys())]
         removed = [b_map[k] for k in sorted(b_map.keys() - h_map.keys())]
+        if force_bidirectional:
+            for rec in added + removed:
+                rec["bidirectional"] = True
         return added, removed
 
-    col_cond_added, col_cond_removed = diff_corridors("collisionConditional", ("label", "requirement"))
-    col_always_added, col_always_removed = diff_corridors("collisionAlways", ("label",))
+    col_cond_added, col_cond_removed = diff_corridors(
+        "collisionConditional", ("label", "requirement"), force_bidirectional=True
+    )
+    col_always_added, col_always_removed = diff_corridors("collisionAlways", ("label",), force_bidirectional=True)
     link_meta_added, link_meta_removed = diff_corridors("linkMetadata", ("requirement", "instruction"))
     link_add_added, link_add_removed = diff_corridors("linkAdditions", ("label",))
     link_sup_added, link_sup_removed = diff_corridors("linkSuppressions", ())
@@ -485,6 +492,7 @@ def generate_previews(
     previews_dir: Path,
     *,
     max_previews: int = 24,
+    rs3_tiles: RS3TileSource | None = None,
 ) -> tuple[list[dict], int]:
     targets = collect_preview_targets(diff)
     selected = targets[:max_previews]
@@ -493,6 +501,7 @@ def generate_previews(
         return [], 0
 
     reader = CollisionReader(collision_dir)
+    tile_source = rs3_tiles if rs3_tiles is not None else RS3TileSource(enabled=True)
     previews_dir.mkdir(parents=True, exist_ok=True)
     rendered: list[dict] = []
     for target in selected:
@@ -509,6 +518,7 @@ def generate_previews(
             out_path,
             bidirectional=target["bidirectional"],
             requirement=target["requirement"],
+            rs3_tiles=tile_source,
         )
         rendered.append(target)
     return rendered, omitted
@@ -539,9 +549,15 @@ def build_pr_comment(
     omitted_previews: int = 0,
     preview_base_url: str | None = None,
     artifact_run_url: str | None = None,
+    repo: str | None = None,
 ) -> str:
     curated_touched = [f for f in changed_files if f in CURATED_FILES]
     tests_touched = [f for f in changed_files if f in TEST_FILES]
+    readme_url = (
+        f"https://github.com/{repo}/blob/main/README.md#contributing-missing-traversable-objects"
+        if repo
+        else "README.md#contributing-missing-traversable-objects"
+    )
 
     lines = [
         COMMENT_MARKER,
@@ -549,7 +565,7 @@ def build_pr_comment(
         "",
         "This pull request modifies curated traversable-object mappings. "
         "Please review each introduced or modified mapping against the "
-        "[Contributing Missing Traversable Objects](README.md#contributing-missing-traversable-objects) guidelines.",
+        f"[Contributing Missing Traversable Objects]({readme_url}) guidelines.",
         "",
     ]
 
@@ -746,7 +762,9 @@ def main() -> int:
     parser.add_argument("--previews-dir", type=Path, default=None, help="Directory to write pinned map-tile PNGs")
     parser.add_argument("--preview-base-url", default=None, help="Base raw URL where preview PNGs will be served")
     parser.add_argument("--artifact-run-url", default=None, help="Workflow run URL for downloadable artifact fallback")
+    parser.add_argument("--repo", default=None, help="GitHub owner/repo slug for full README links")
     parser.add_argument("--max-previews", type=int, default=24, help="Maximum pinned preview PNGs to generate")
+    parser.add_argument("--offline-previews", action="store_true", help="Render collision-only previews without fetching RS3 map tiles")
     args = parser.parse_args()
 
     base_snapshot = extract_git_snapshot(ROOT, args.base)
@@ -758,11 +776,13 @@ def main() -> int:
     previews: list[dict] = []
     omitted_previews = 0
     if args.previews_dir is not None:
+        tile_source = RS3TileSource(enabled=not args.offline_previews)
         previews, omitted_previews = generate_previews(
             diff,
             ROOT / "data" / "generated" / "collision",
             args.previews_dir,
             max_previews=args.max_previews,
+            rs3_tiles=tile_source,
         )
 
     comment = build_pr_comment(
@@ -773,6 +793,7 @@ def main() -> int:
         omitted_previews=omitted_previews,
         preview_base_url=args.preview_base_url,
         artifact_run_url=args.artifact_run_url,
+        repo=args.repo,
     )
 
     if args.output:
@@ -790,6 +811,7 @@ def main() -> int:
             omitted_previews=omitted_previews,
             preview_base_url=None,
             artifact_run_url=args.artifact_run_url,
+            repo=args.repo,
         )
         args.fallback_output.parent.mkdir(parents=True, exist_ok=True)
         args.fallback_output.write_text(fallback_comment, encoding="utf-8")

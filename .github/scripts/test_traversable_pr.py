@@ -12,6 +12,7 @@ from check_traversable_pr import (
     generate_previews,
     validate_requirement_references,
 )
+from render_map_preview import Canvas, RS3TileSource, decode_png_rgba
 
 
 def write_tree(root: Path, *, requirements: str, collision: str, links: str, physical: str, scanner: str = "") -> None:
@@ -98,7 +99,7 @@ class CheckTraversablePrTests(unittest.TestCase):
         self.assertTrue(comment.startswith(COMMENT_MARKER))
         self.assertIn("`craftingGuild` — CRAFTING >= 40", comment)
         self.assertIn("`agility61` — AGILITY >= 61", comment)
-        self.assertIn("`(2935, 3291, 0) → (2935, 3292, 0)` ([RS3 Map](https://mejrs.github.io/rs3?m=-1&z=4&p=0&x=2935&y=3291)) — **Crafting Guild door** (`craftingGuild`)", comment)
+        self.assertIn("`(2935, 3291, 0) ↔ (2935, 3292, 0)` ([RS3 Map](https://mejrs.github.io/rs3?m=-1&z=4&p=0&x=2935&y=3291)) — **Crafting Guild door** (`craftingGuild`)", comment)
         self.assertIn("`(2379, 3467, 0) ↔ (2381, 3467, 0)` ([RS3 Map](https://mejrs.github.io/rs3?m=-1&z=4&p=0&x=2380&y=3467)) — `agility61`", comment)
         self.assertIn("`(2935, 3290, 0) ↔ (2935, 3293, 0)` ([RS3 Map](https://mejrs.github.io/rs3?m=-1&z=4&p=0&x=2935&y=3291)) — **Open Crafting Guild door** (`craftingGuild`)", comment)
         self.assertIn("`EXCLUDED_STILE_COORDS`: `(2380, 3467, 0)`", comment)
@@ -129,17 +130,35 @@ class CheckTraversablePrTests(unittest.TestCase):
         base = extract_snapshot(self.base_dir)
         head = extract_snapshot(self.head_dir)
         diff = diff_snapshots(base, head)
+
+        # Create a synthetic local RS3 map tile (256x256 bright teal) to verify RS3 tile compositing.
+        local_layers = Path(self.temp.name) / "layers"
+        tile_path = local_layers / "map_squares" / "-1" / "3" / "0_91_102.png"
+        tile_path.parent.mkdir(parents=True, exist_ok=True)
+        tile_canvas = Canvas(256, 256, (12, 180, 140))
+        tile_path.write_bytes(tile_canvas.to_png_bytes())
+
         previews_dir = Path(self.temp.name) / "previews"
-        previews, omitted = generate_previews(diff, ROOT / "data" / "generated" / "collision", previews_dir)
+        previews, omitted = generate_previews(
+            diff,
+            ROOT / "data" / "generated" / "collision",
+            previews_dir,
+            rs3_tiles=RS3TileSource(local_dir=local_layers),
+        )
 
         self.assertEqual(len(previews), 1)
         self.assertEqual(omitted, 0)
         png_path = previews_dir / previews[0]["filename"]
         raw = png_path.read_bytes()
         self.assertTrue(raw.startswith(b"\x89PNG\r\n\x1a\n"))
-        width, height = struct.unpack(">II", raw[16:24])
-        self.assertEqual(width, 328)
-        self.assertEqual(height, 356)
+        width, height, rgba = decode_png_rgba(raw)
+        self.assertEqual((width, height), (328, 356))
+        # Pixel inside tile (91, 102) in the lower-center area should carry the composited RS3 teal color,
+        # while uncovered tile (91, 103) at the top-left falls back to local collision terrain.
+        rs3_idx = ((28 + 240) * width + 100) * 4
+        self.assertEqual(tuple(rgba[rs3_idx : rs3_idx + 3]), (12, 180, 140))
+        fallback_idx = ((28 + 16) * width + 16) * 4
+        self.assertNotEqual(tuple(rgba[fallback_idx : fallback_idx + 3]), (12, 180, 140))
 
         comment = build_pr_comment(
             diff,
@@ -147,6 +166,11 @@ class CheckTraversablePrTests(unittest.TestCase):
             [],
             previews=previews,
             preview_base_url="https://raw.githubusercontent.com/example/repo/pr-previews/pr-42",
+            repo="example/repo",
+        )
+        self.assertIn(
+            "https://github.com/example/repo/blob/main/README.md#contributing-missing-traversable-objects",
+            comment,
         )
         self.assertIn(
             "![Crafting Guild door map preview](https://raw.githubusercontent.com/example/repo/pr-previews/pr-42/pin_2935_3291_0_2935_3292_0.png)",
@@ -160,6 +184,7 @@ class CheckTraversablePrTests(unittest.TestCase):
             previews=previews,
             preview_base_url=None,
             artifact_run_url="https://github.com/example/repo/actions/runs/123",
+            repo="example/repo",
         )
         self.assertNotIn("![", fallback)
         self.assertIn("https://github.com/example/repo/actions/runs/123", fallback)

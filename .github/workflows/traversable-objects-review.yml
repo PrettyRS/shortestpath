@@ -45,6 +45,7 @@ jobs:
           status=0
           python3 -B .github/scripts/check_traversable_pr.py \
             --base "$BASE_SHA" \
+            --repo "$REPO" \
             --output "$out_dir/comment.md" \
             --fallback-output "$out_dir/comment-fallback.md" \
             --previews-dir "$out_dir/previews" \
