@@ -80,7 +80,7 @@ jobs:
           COLLISION_EXPORTER: ${{ github.workspace }}/.cache/collision/bin/rs3
         run: |
           test -x "$COLLISION_EXPORTER"
-          for test in test_collision_objects.py test_collision_codec.py test_js5.py test_update_collision.py test_fetch_collision_cache.py test_refresh_collision.py test_update_features.py; do
+          for test in test_collision_objects.py test_update_traversable_locs.py test_collision_codec.py test_js5.py test_update_collision.py test_fetch_collision_cache.py test_refresh_collision.py test_update_features.py; do
             python3 -B -m unittest discover -s tests/tools -p "$test"
           done
 
@@ -89,7 +89,7 @@ jobs:
           for test in tests/collision/test_*.lua tests/routing/test_pathfinder.lua tests/map_links/test_*.lua tests/routing/test_route_*.lua tests/routing/test_havenhythe_routes.lua tests/integration/test_main_*.lua; do
             lua5.4 "$test"
           done
-          for shard in data/generated/collision/*.lua data/generated/features/*.lua; do
+          for shard in data/generated/collision/*.lua data/generated/features/*.lua data/generated/traversable_locs.lua; do
             luac5.4 -p "$shard"
           done
 
@@ -122,3 +122,75 @@ jobs:
           PR_URL: ${{ steps.pull-request.outputs.pull-request-url }}
         run: |
           printf 'Collision update PR: %s\n' "$PR_URL" >> "$GITHUB_STEP_SUMMARY"
+
+  scan-traversable-locs:
+    needs: update
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Check out the default branch
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
+      - name: Restore compatible cache exporter
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .cache/collision/bin
+          key: collision-exporter-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/refresh_collision.py', 'tools/rs3cache-current-configs.patch') }}
+
+      - name: Restore downloaded collision source
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: .cache/collision/cache
+          key: collision-source-v2-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            collision-source-v2-${{ runner.os }}-
+
+      - name: Install Lua checks
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends lua5.4
+
+      - name: Scan cache for new traversable locations
+        env:
+          CACHE_ID: ${{ inputs.cache_id }}
+        run: |
+          args=(--report "$RUNNER_TEMP/traversable-locs-report.md")
+          if [[ -n "$CACHE_ID" ]]; then
+            args+=(--cache-id "$CACHE_ID")
+          fi
+          python3 -B tools/update_traversable_locs.py "${args[@]}"
+
+      - name: Validate traversable location scanner and routing
+        run: |
+          python3 -B -m unittest discover -s tests/tools -p 'test_update_traversable_locs.py'
+          luac5.4 -p data/generated/traversable_locs.lua
+          for test in tests/collision/test_*.lua tests/map_links/test_*.lua tests/routing/test_route_shortcuts.lua tests/routing/test_havenhythe_routes.lua; do
+            lua5.4 "$test"
+          done
+
+      - name: Open or update the traversable locations review pull request
+        id: pull-request
+        uses: peter-evans/create-pull-request@22a9089034f40e5a9461f357a45b5349d5c59073 # v7
+        with:
+          branch: automation/update-traversable-locs
+          delete-branch: true
+          add-paths: |
+            data/generated/traversable_locs.lua
+          commit-message: Update cache-scanned traversable locations
+          title: Review new traversable locations from cache
+          body-path: ${{ runner.temp }}/traversable-locs-report.md
+
+      - name: Report pull request
+        if: steps.pull-request.outputs.pull-request-url != ''
+        env:
+          PR_URL: ${{ steps.pull-request.outputs.pull-request-url }}
+        run: |
+          printf 'Traversable LOCs review PR: %s\n' "$PR_URL" >> "$GITHUB_STEP_SUMMARY"

@@ -64,6 +64,61 @@ if os.getenv("COLLISION_FIXTURES_ONLY") ~= "1" then
     local lockedNorthMask = Collision.NeighborMask(3659, 3509, 0, ghostsAhoyLocked)
     local openNorthMask = Collision.NeighborMask(3659, 3509, 0, ghostsAhoyComplete)
     assert(lockedNorthMask ~= openNorthMask, "collision masks must be cached separately for runtime requirements")
+
+    -- Cache-extracted Lumbridge, Draynor, and Falador stiles must cross directly without static leakage.
+    for _, stile in ipairs({
+        { 3199, 3286, 3199, 3287, "Fred the Farmer's sheep field stile" },
+        { 3181, 3299, 3182, 3299, "Lumbridge northwest farm west stile" },
+        { 3194, 3307, 3194, 3308, "Lumbridge northwest farm north stile" },
+        { 3240, 3303, 3241, 3303, "Lumbridge northeast cow field stile" },
+        { 3241, 3293, 3242, 3293, "Lumbridge east cow field west stile" },
+        { 3246, 3277, 3246, 3278, "Lumbridge east cow field south stile" },
+        { 3255, 3298, 3255, 3299, "Lumbridge east-to-northeast cow field stile" },
+    }) do
+        assert(
+            Collision.CanStep(stile[1], stile[2], stile[3], stile[4], 0)
+                and Collision.CanStep(stile[3], stile[4], stile[1], stile[2], 0),
+            stile[5] .. " must be traversable in both directions"
+        )
+        assert(
+            not Collision.CanStep(stile[1], stile[2], stile[3], stile[4], 0, { movementMode = "static" }),
+            stile[5] .. " must remain blocked in static movement mode"
+        )
+    end
+    assert(
+        not Collision.CanStep(3198, 3286, 3198, 3287, 0),
+        "the plain fence west of Fred the Farmer's stile must remain blocked"
+    )
+    local faladorCabbageRoute = assert(Pathfinder.Find(3063, 3281, 3063, 3284, {
+        neighborMask = function(x, z)
+            return Collision.NeighborMask(x, z, 0)
+        end,
+    }))
+    assert(#faladorCabbageRoute == 4, "the Falador cabbage patch stile must cross directly in three steps")
+
+    -- Cache-extracted named doors, Havenhythe doors/gates, and loose railings must open while guild doors stay locked.
+    for _, passage in ipairs({
+        { 3239, 3209, 3240, 3209, "Lumbridge Church door" },
+        { 3000, 3177, 3001, 3177, "Port Sarim Church door" },
+        { 2964, 3338, 2965, 3338, "Falador White Knights' Castle door" },
+        { 2661, 3500, 2662, 3500, "McGrubor's Wood loose railing" },
+        { 3488, 1469, 3488, 1470, "Havenhythe house door" },
+        { 3523, 1486, 3524, 1486, "Havenhythe farm gate" },
+    }) do
+        assert(
+            Collision.CanStep(passage[1], passage[2], passage[3], passage[4], 0)
+                and Collision.CanStep(passage[3], passage[4], passage[1], passage[2], 0),
+            passage[5] .. " must be traversable in both directions"
+        )
+        assert(
+            not Collision.CanStep(passage[1], passage[2], passage[3], passage[4], 0, { movementMode = "static" }),
+            passage[5] .. " must remain blocked in static movement mode"
+        )
+    end
+    assert(
+        not Collision.CanStep(3191, 3362, 3191, 3363, 0),
+        "quest-gated guild doors like the Champions' Guild must remain blocked"
+    )
 end
 
 print("collision overrides tests passed")

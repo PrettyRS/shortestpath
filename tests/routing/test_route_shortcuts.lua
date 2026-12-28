@@ -186,4 +186,43 @@ assert(
     "the Canifis and Temple Trekking shortcut route should reach lower Morytania"
 )
 
+for _, case in ipairs({
+    { "Lumbridge east cow pen west stile", 3240, 3293, 0, 3245, 3293, 0, 6 },
+    { "Lumbridge east-to-northeast cow pen stile", 3255, 3295, 0, 3255, 3302, 0, 8 },
+    { "Fred the Farmer's sheep field stile", 3199, 3285, 0, 3199, 3289, 0, 5 },
+    { "Falador cabbage patch stile", 3063, 3281, 0, 3063, 3284, 0, 4 },
+    { "Falador south farm stile", 3042, 3305, 0, 3045, 3305, 0, 4 },
+    { "Shantay Pass direct walking", 3304, 3118, 0, 3304, 3114, 0, 6 },
+    { "Lumbridge Church door", 3238, 3209, 0, 3241, 3209, 0, 4 },
+    { "McGrubor's Wood loose railing", 2660, 3500, 0, 2663, 3500, 0, 4 },
+    { "Havenhythe house door", 3488, 1468, 0, 3488, 1472, 0, 5 },
+    { "Havenhythe ladder up", 3437, 1541, 0, 3436, 1541, 1, 3 },
+    { "Havenhythe ladder down", 3436, 1541, 1, 3437, 1542, 0, 4 },
+}) do
+    local stileJob = assert(RoutePlanner.Start(case[2], case[3], case[4], case[5], case[6], case[7], {
+        useLodestones = false,
+        useSpellbookTeleports = false,
+        useBoatTransports = false,
+        maxVisitedTiles = 256,
+        neighborMask = function(x, z, level)
+            return Collision.NeighborMask(x, z, level)
+        end,
+    }))
+    local stileRoute
+    for _ = 1, 32 do
+        local routeError, done
+        stileRoute, routeError, done = RoutePlanner.Step(stileJob, 128)
+        assert(not routeError, routeError)
+        if done then break end
+    end
+    assert(
+        stileRoute
+            and #stileRoute == case[8]
+            and stileRoute[#stileRoute].x == case[5]
+            and stileRoute[#stileRoute].z == case[6]
+            and stileRoute[#stileRoute].level == case[7],
+        case[1] .. " should route directly without detouring"
+    )
+end
+
 print("route shortcuts tests passed")

@@ -36,6 +36,8 @@ local function cardinalAllowed(from, target, dx, dz, fromX, fromZ, level, option
     if not static and Edges.IsConditional(fromX, fromZ, toX, toZ, level, options) then return true end
     if blocked(target, TILE_NOMOVE) then return false end
     if not static and Edges.IsOpenDoor(fromX, fromZ, toX, toZ, level) then return true end
+    if not static and Edges.IsStile(fromX, fromZ, toX, toZ, level) then return true end
+    if not static and Edges.IsRailing(fromX, fromZ, toX, toZ, level) then return true end
     if blocked(target, BLOCK_TILE) then return false end
     if dx == -1 then
         return not blocked(from, BLOCK_WEST) and not blocked(target, BLOCK_EAST)

@@ -10,6 +10,10 @@ assert(
     "Fort Forinthry should share the surrounding walkable feature"
 )
 assert(
+    MapLinks.FeatureAt(3303, 3118, 0) == MapLinks.FeatureAt(3303, 3114, 0),
+    "Shantay Pass should unify Al Kharid and the Kharidian Desert feature"
+)
+assert(
     MapLinks.FeatureAt(5519, 2207, 0) == "0_27537"
         and MapLinks.FeatureAt(1119, 206, 1) ~= nil
         and MapLinks.FeatureAt(1119, 206, 1) == MapLinks.FeatureAt(1119, 203, 1)

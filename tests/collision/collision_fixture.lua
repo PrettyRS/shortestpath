@@ -46,11 +46,21 @@ local function tile(x, z, value)
     return { [x * 64 + z] = value }
 end
 
-local function useSquares(entries, transports, physicalLinks, overrides)
+local function useSquares(entries, transports, physicalLinks, overrides, stiles, railings, doors)
     local calls = {}
     Collision._SetLoaderForTests(function(name)
         calls[name] = (calls[name] or 0) + 1
         if name == "data/generated/collision/manifest" then return { version = 4 } end
+        if name == "data/generated/traversable_locs" then
+            return {
+                version = 1,
+                featureAliases = {},
+                stiles = stiles or {},
+                railings = railings or {},
+                doors = doors or {},
+                verticals = {},
+            }
+        end
         if name == "data/generated/map_transports" then return transports or {} end
         if name == "data/curated/physical_links" then return physicalLinks or {} end
         if name == "data/curated/collision" then
@@ -72,8 +82,8 @@ local function useSquares(entries, transports, physicalLinks, overrides)
     return calls
 end
 
-local function useSquare(entry, transports, physicalLinks, overrides)
-    return useSquares({ ["0:0"] = entry }, transports, physicalLinks, overrides)
+local function useSquare(entry, transports, physicalLinks, overrides, stiles, railings, doors)
+    return useSquares({ ["0:0"] = entry }, transports, physicalLinks, overrides, stiles, railings, doors)
 end
 
 local directions = {

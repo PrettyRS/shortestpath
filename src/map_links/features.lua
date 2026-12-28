@@ -104,6 +104,31 @@ local function mergeFeatures(fromFeature, toFeature)
     if fromRoot ~= toRoot then featureParents[toRoot] = fromRoot end
 end
 
+local function featureOrder(feature)
+    local level, id = feature:match("^(%d+)_(%d+)$")
+    if level and id then return tonumber(level), tonumber(id) end
+    return nil, nil
+end
+
+local function mergeSymmetricFeatures(first, second)
+    local firstRoot = featureRoot(first)
+    local secondRoot = featureRoot(second)
+    if firstRoot == secondRoot then return end
+    local firstLevel, firstId = featureOrder(firstRoot)
+    local secondLevel, secondId = featureOrder(secondRoot)
+    local firstSmaller
+    if firstLevel and secondLevel then
+        firstSmaller = firstLevel < secondLevel or (firstLevel == secondLevel and firstId < secondId)
+    else
+        firstSmaller = firstRoot < secondRoot
+    end
+    if firstSmaller then
+        featureParents[secondRoot] = firstRoot
+    else
+        featureParents[firstRoot] = secondRoot
+    end
+end
+
 local function ensureFeatureAliases()
     if featureAliasesReady then return end
     featureAliasesReady = true
@@ -120,13 +145,24 @@ local function ensureFeatureAliases()
 
     local loaded, configuredCollision = pcall(require, "data/curated/collision")
     local overrides = loaded and type(configuredCollision) == "table" and configuredCollision.always or nil
-    if type(overrides) ~= "table" then return end
-    for _, row in ipairs(overrides) do
-        if row[3] == row[6] then
-            local fromFeature = rawFeatureAt(row[1], row[2], row[3])
-            local toFeature = rawFeatureAt(row[4], row[5], row[6])
-            if fromFeature and toFeature then
-                mergeFeatures(fromFeature, toFeature)
+    if type(overrides) == "table" then
+        for _, row in ipairs(overrides) do
+            if row[3] == row[6] then
+                local fromFeature = rawFeatureAt(row[1], row[2], row[3])
+                local toFeature = rawFeatureAt(row[4], row[5], row[6])
+                if fromFeature and toFeature then
+                    mergeSymmetricFeatures(fromFeature, toFeature)
+                end
+            end
+        end
+    end
+
+    local generatedLoaded, generatedLocs = pcall(require, "data/generated/traversable_locs")
+    local generatedAliases = generatedLoaded and type(generatedLocs) == "table" and generatedLocs.featureAliases or nil
+    if type(generatedAliases) == "table" then
+        for _, alias in ipairs(generatedAliases) do
+            if type(alias[1]) == "string" and type(alias[2]) == "string" then
+                mergeSymmetricFeatures(alias[1], alias[2])
             end
         end
     end

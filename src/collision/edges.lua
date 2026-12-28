@@ -3,9 +3,11 @@ local MapTransportData = require("src/map_links/transport_data")
 local LinkRequirements = require("src/map_links/requirements")
 local moduleLoader = require
 local openDoorEdges
+local stileEdges
+local railingEdges
 local traversableOverrideEdges
 local conditionalOverrideEdges
-local doorDescriptions, overrideDescriptions, conditionalDescriptions
+local doorDescriptions, stileDescriptions, railingDescriptions, overrideDescriptions, conditionalDescriptions
 
 local function doorDirectionBit(dx, dz)
     -- Shared direction encoding for boolean and metadata indexes.
@@ -60,6 +62,29 @@ local function ensureOpenDoorEdges()
             describeEdge(doorDescriptions, fromX, fromZ, toX, toZ, fromLevel, row)
         end
     end
+    local loaded, generated = pcall(moduleLoader, "data/generated/traversable_locs")
+    local doors = loaded and type(generated) == "table" and generated.doors or nil
+    if type(doors) == "table" then
+        for _, row in ipairs(doors) do
+            local fromX, fromZ, fromLevel = row[1], row[2], row[3]
+            local toX, toZ, toLevel = row[4], row[5], row[6]
+            if fromLevel == toLevel and math.abs(toX - fromX) + math.abs(toZ - fromZ) == 1 then
+                local levelEdges = openDoorEdges[fromLevel]
+                if not levelEdges then
+                    levelEdges = {}
+                    openDoorEdges[fromLevel] = levelEdges
+                end
+                local forwardBit = doorDirectionBit(toX - fromX, toZ - fromZ)
+                local reverseBit = doorDirectionBit(fromX - toX, fromZ - toZ)
+                local fromKey = fromX * 16384 + fromZ
+                local toKey = toX * 16384 + toZ
+                levelEdges[fromKey] = (levelEdges[fromKey] or 0) | forwardBit
+                levelEdges[toKey] = (levelEdges[toKey] or 0) | reverseBit
+                describeEdge(doorDescriptions, fromX, fromZ, toX, toZ, fromLevel, row)
+                describeEdge(doorDescriptions, toX, toZ, fromX, fromZ, fromLevel, row)
+            end
+        end
+    end
 end
 
 local function isOpenDoorEdge(fromX, fromZ, toX, toZ, level)
@@ -99,6 +124,54 @@ local function walkCorridor(edges, fromX, fromZ, toX, toZ, level, requirement, d
         end
         x, z = nextX, nextZ
     end
+end
+
+local function ensureStileEdges()
+    if stileEdges then return end
+    stileEdges = {}
+    stileDescriptions = {}
+    local loaded, generated = pcall(moduleLoader, "data/generated/traversable_locs")
+    local corridors = loaded and type(generated) == "table" and generated.stiles or nil
+    if type(corridors) ~= "table" then return end
+    for _, row in ipairs(corridors) do
+        local fromX, fromZ, fromLevel = row[1], row[2], row[3]
+        local toX, toZ, toLevel = row[4], row[5], row[6]
+        if fromLevel == toLevel and (fromX == toX or fromZ == toZ) then
+            walkCorridor(stileEdges, fromX, fromZ, toX, toZ, fromLevel, nil, stileDescriptions, row)
+        end
+    end
+end
+
+local function isStileEdge(fromX, fromZ, toX, toZ, level)
+    ensureStileEdges()
+    local levelEdges = stileEdges[level]
+    if not levelEdges then return false end
+    local directions = levelEdges[fromX * 16384 + fromZ] or 0
+    return directions & doorDirectionBit(toX - fromX, toZ - fromZ) ~= 0
+end
+
+local function ensureRailingEdges()
+    if railingEdges then return end
+    railingEdges = {}
+    railingDescriptions = {}
+    local loaded, generated = pcall(moduleLoader, "data/generated/traversable_locs")
+    local corridors = loaded and type(generated) == "table" and generated.railings or nil
+    if type(corridors) ~= "table" then return end
+    for _, row in ipairs(corridors) do
+        local fromX, fromZ, fromLevel = row[1], row[2], row[3]
+        local toX, toZ, toLevel = row[4], row[5], row[6]
+        if fromLevel == toLevel and (fromX == toX or fromZ == toZ) then
+            walkCorridor(railingEdges, fromX, fromZ, toX, toZ, fromLevel, nil, railingDescriptions, row)
+        end
+    end
+end
+
+local function isRailingEdge(fromX, fromZ, toX, toZ, level)
+    ensureRailingEdges()
+    local levelEdges = railingEdges[level]
+    if not levelEdges then return false end
+    local directions = levelEdges[fromX * 16384 + fromZ] or 0
+    return directions & doorDirectionBit(toX - fromX, toZ - fromZ) ~= 0
 end
 
 local function ensureTraversableOverrideEdges()
@@ -168,6 +241,8 @@ function Edges.DescribeTraversal(fromX, fromZ, toX, toZ, level, options)
     if math.abs(toX - fromX) + math.abs(toZ - fromZ) ~= 1 then return nil end
     ensureTraversableOverrideEdges()
     ensureConditionalOverrideEdges()
+    ensureStileEdges()
+    ensureRailingEdges()
     ensureOpenDoorEdges()
     local bit = doorDirectionBit(toX - fromX, toZ - fromZ)
     local function rows(index)
@@ -186,6 +261,16 @@ function Edges.DescribeTraversal(fromX, fromZ, toX, toZ, level, options)
         end
     end
     local kind = "collision_override"
+    if not row then
+        local stiles = rows(stileDescriptions)
+        row = stiles and stiles[1]
+        kind = "stile"
+    end
+    if not row then
+        local railings = rows(railingDescriptions)
+        row = railings and railings[1]
+        kind = "railing"
+    end
     if not row then
         local doors = rows(doorDescriptions)
         row = doors and doors[1]
@@ -210,12 +295,17 @@ end
 function Edges.SetLoader(loader)
     moduleLoader = loader or require
     openDoorEdges = nil
+    stileEdges = nil
+    railingEdges = nil
     traversableOverrideEdges = nil
     conditionalOverrideEdges = nil
-    doorDescriptions, overrideDescriptions, conditionalDescriptions = nil, nil, nil
+    doorDescriptions, stileDescriptions, railingDescriptions, overrideDescriptions, conditionalDescriptions =
+        nil, nil, nil, nil, nil
 end
 
 Edges.IsOpenDoor = isOpenDoorEdge
+Edges.IsStile = isStileEdge
+Edges.IsRailing = isRailingEdge
 Edges.IsTraversable = isTraversableOverrideEdge
 Edges.IsConditional = isConditionalOverrideEdge
 return Edges

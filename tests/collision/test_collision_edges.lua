@@ -125,4 +125,65 @@ assert(
 )
 assertMaskMatches(63, 1, ghostsAhoyComplete)
 
+-- Generated stile corridors open wall-blocked and solid-object crossings without overriding nomove terrain.
+useSquare(walls, {}, nil, nil, { { 1, 1, 0, 2, 1, 0, "Climb over Stile" } })
+assert(
+    Collision.CanStep(1, 1, 2, 1, 0) and Collision.CanStep(2, 1, 1, 1, 0),
+    "generated stile corridors should open wall-blocked edges in both directions"
+)
+assert(
+    not Collision.CanStep(1, 1, 2, 1, 0, { movementMode = "static" }),
+    "generated stile corridors must remain blocked in static movement mode"
+)
+local stileTransition = assert(Collision.StepTransition(1, 1, 2, 1, 0, Collision.NewContext("player")))
+assert(
+    stileTransition.kind == "stile" and stileTransition.name == "Climb over Stile",
+    "generated stile steps should report stile transition metadata"
+)
+assertMaskMatches(1, 1)
+
+local solidStileSquare = square({ { [2 * 64 + 1] = 1 } })
+useSquare(solidStileSquare, {}, nil, nil, { { 1, 1, 0, 3, 1, 0, "Climb over Stile" } })
+assert(
+    Collision.CanStep(1, 1, 2, 1, 0)
+        and Collision.CanStep(2, 1, 3, 1, 0)
+        and Collision.CanStep(3, 1, 2, 1, 0)
+        and Collision.CanStep(2, 1, 1, 1, 0),
+    "multi-tile solid stile corridors should cross their blocked object tiles in both directions"
+)
+assertMaskMatches(1, 1)
+
+useSquare(terrainDoor, {}, nil, nil, { { 1, 1, 0, 2, 1, 0, "Climb over Stile" } })
+assert(not Collision.CanStep(1, 1, 2, 1, 0), "generated stiles must not override terrain nomove flags")
+assertMaskMatches(1, 1)
+
+-- Generated railings and doors open wall-blocked crossings in both directions and report their kind.
+useSquare(walls, {}, nil, nil, nil, { { 1, 1, 0, 2, 1, 0, "Squeeze-through Loose railing" } })
+assert(
+    Collision.CanStep(1, 1, 2, 1, 0) and Collision.CanStep(2, 1, 1, 1, 0),
+    "generated railings should open wall-blocked edges in both directions"
+)
+assert(
+    not Collision.CanStep(1, 1, 2, 1, 0, { movementMode = "static" }),
+    "generated railings must remain blocked in static movement mode"
+)
+local railingTransition = assert(Collision.StepTransition(1, 1, 2, 1, 0, Collision.NewContext("player")))
+assert(
+    railingTransition.kind == "railing" and railingTransition.name == "Squeeze-through Loose railing",
+    "generated railing steps should report railing transition metadata"
+)
+assertMaskMatches(1, 1)
+
+useSquare(walls, {}, nil, nil, nil, nil, { { 1, 1, 0, 2, 1, 0, "Open Church door" } })
+assert(
+    Collision.CanStep(1, 1, 2, 1, 0) and Collision.CanStep(2, 1, 1, 1, 0),
+    "generated doors should open wall-blocked edges in both directions"
+)
+local generatedDoorTransition = assert(Collision.StepTransition(1, 1, 2, 1, 0, Collision.NewContext("player")))
+assert(
+    generatedDoorTransition.kind == "door" and generatedDoorTransition.name == "Open Church door",
+    "generated door steps should report door transition metadata"
+)
+assertMaskMatches(1, 1)
+
 print("collision edges tests passed")

@@ -16,6 +16,12 @@ function MapTransportData.Load(loader)
             end
         end
     end
+    local generatedLoaded, generated = pcall(loader, "data/generated/traversable_locs")
+    if generatedLoaded and type(generated) == "table" and type(generated.verticals) == "table" then
+        for _, row in ipairs(generated.verticals) do
+            combined[#combined + 1] = row
+        end
+    end
     return combined
 end
 
