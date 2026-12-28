@@ -166,4 +166,26 @@ local longRoute = assert(Pathfinder.Find(0, 0, 1100, 0, {
 }))
 assert(#longRoute == 1101, "full routes must not have an implicit 1,024-tile cap")
 
+-- When a wall forces the path to exit east before turning north toward the target,
+-- equal-Chebyshev paths must stay straight instead of bending diagonally toward the wall.
+local function courtyardOpen(x, z)
+    if x < 0 or x > 16 or z < 0 or z > 12 then return false end
+    if z == 5 and x <= 12 then return false end
+    if x == 12 and z > 0 and z <= 5 then return false end
+    return true
+end
+local courtyardRoute = assert(Pathfinder.Find(0, 0, 10, 10, {
+    searchPadding = 16,
+    canStep = function(fromX, fromZ, toX, toZ)
+        if not courtyardOpen(toX, toZ) then return false end
+        local dx, dz = toX - fromX, toZ - fromZ
+        return dx == 0 or dz == 0 or (courtyardOpen(fromX + dx, fromZ) and courtyardOpen(fromX, fromZ + dz))
+    end,
+}))
+for _, tile in ipairs(courtyardRoute) do
+    if tile.x <= 12 and tile.z <= 5 then
+        assert(tile.z == 0, "equal-length Chebyshev paths should follow the straight corridor instead of bending")
+    end
+end
+
 print("pathfinder tests passed")

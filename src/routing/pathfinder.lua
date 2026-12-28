@@ -146,6 +146,7 @@ local function collisionAwareJob(startX, startZ, targetX, targetZ, options)
         maxBucket = initialDistance,
         openCount = 0,
         distances = { [startKey] = 0 },
+        diagonals = { [startKey] = 0 },
         closed = {},
         cameFrom = {},
         visited = 0,
@@ -193,6 +194,7 @@ local function stepCollisionJob(job, expansionBudget)
     local expanded = 0
     local closed = job.closed
     local distances = job.distances
+    local diagonals = job.diagonals
     local cameFrom = job.cameFrom
     local targetX, targetZ = job.targetX, job.targetZ
     local minX, maxX, minZ, maxZ = job.minX, job.maxX, job.minZ, job.maxZ
@@ -211,6 +213,7 @@ local function stepCollisionJob(job, expansionBudget)
 
             closed[currentKey] = true
             local currentDistance = distances[currentKey]
+            local currentDiagonals = diagonals[currentKey] or 0
             local currentX, currentZ = keyX(currentKey), keyZ(currentKey)
             local remainingDistance = chebyshevDistance(currentX, currentZ, targetX, targetZ)
             if remainingDistance < job.closestDistance then
@@ -246,14 +249,19 @@ local function stepCollisionJob(job, expansionBudget)
                         if canMove then
                             local nextKey = key(nextX, nextZ)
                             local previousDistance = distances[nextKey]
+                            local nextDiagonals = currentDiagonals + (directionIndex > 4 and 1 or 0)
                             if previousDistance == nil or nextDistance < previousDistance then
                                 distances[nextKey] = nextDistance
+                                diagonals[nextKey] = nextDiagonals
                                 cameFrom[nextKey] = currentKey
                                 local dx = targetX - nextX
                                 if dx < 0 then dx = -dx end
                                 local dz = targetZ - nextZ
                                 if dz < 0 then dz = -dz end
                                 pushBucket(job, nextDistance + (dx > dz and dx or dz), nextKey)
+                            elseif nextDistance == previousDistance and nextDiagonals < diagonals[nextKey] then
+                                diagonals[nextKey] = nextDiagonals
+                                cameFrom[nextKey] = currentKey
                             end
                         end
                     end
