@@ -26,3 +26,12 @@ Because our automated cache scans and base datasets cannot capture every require
    - **Passages & coordinates:** Object name, area, exact `(x, z, level)` endpoints on both sides, and whether traversal is one-way or bidirectional.
    - **Requirements & source:** Exact skill levels, quest state (`started` or `completed`), quest points, achievement, or variable check, backed by a RuneScape Wiki link or in-game verification.
    - **Verification:** Confirm `bash tools/check_lua.sh` and `python3 -B -m unittest discover -s tests/tools -p 'test_*.py'` pass, plus any in-game check with requirements both unmet and met.
+
+## LLM usage policy
+
+When contributing to Shortest Path we permit the use of AI tools to assist in writing code. However, all contributions must be reviewed and approved by a human maintainer to ensure quality and adherence to project standards.
+
+**DO NOT**
+- Let LLMs generate your documentation for you
+- Submit Pull Requests generated solely by LLMs without human review
+- Have an LLM generate your Pull Request body.
