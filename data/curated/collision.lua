@@ -56,5 +56,8 @@ return {
 
         -- Agility-gated stile.
         { 2379, 3467, 0, 2381, 3467, 0, "Tree Gnome Stronghold river stile", "agility61" },
+
+        -- Temporary smoke test passage (do not merge).
+        { 3222, 3220, 0, 3222, 3221, 0, "Smoke test Lumbridge courtyard", "smokeTestPreviewGate" },
     },
 }

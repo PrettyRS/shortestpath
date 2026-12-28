@@ -148,4 +148,7 @@ for _, level in ipairs({
     }
 end
 
+-- Temporary smoke test requirement (do not merge).
+definitions[#definitions + 1] = { id = "smokeTestPreviewGate", skill = "AGILITY", level = 1 }
+
 return definitions
