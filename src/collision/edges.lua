@@ -40,16 +40,41 @@ local function isOrdinaryOpenBarrier(kind)
         and not name:find("locked", 1, true)
 end
 
+local function loadGatedDoorKeys()
+    local gated = {}
+    local loaded, configured = pcall(moduleLoader, "data/curated/links")
+    local metadataRows = loaded and type(configured) == "table" and configured.metadata or nil
+    if type(metadataRows) ~= "table" then return gated end
+    for _, row in ipairs(metadataRows) do
+        if type(row.requirement) == "string" and row.requirement ~= "" then
+            gated[table.concat({
+                row.originX,
+                row.originZ,
+                row.originLevel,
+                row.destinationX,
+                row.destinationZ,
+                row.destinationLevel,
+            }, ":")] =
+                true
+        end
+    end
+    return gated
+end
+
 local function ensureOpenDoorEdges()
     if openDoorEdges then return end
     openDoorEdges = {}
     doorDescriptions = {}
+    local gatedDoors = loadGatedDoorKeys()
     for _, row in ipairs(MapTransportData.Load(moduleLoader)) do
         local fromX, fromZ, fromLevel = row[1], row[2], row[3]
         local toX, toZ, toLevel = row[4], row[5], row[6]
+        local edgeKey = table.concat({ fromX, fromZ, fromLevel, toX, toZ, toLevel }, ":")
         if
             fromLevel == toLevel
             and math.abs(toX - fromX) + math.abs(toZ - fromZ) == 1
+            and not row.requirement
+            and not gatedDoors[edgeKey]
             and isOrdinaryOpenBarrier(row[7])
         then
             local levelEdges = openDoorEdges[fromLevel]

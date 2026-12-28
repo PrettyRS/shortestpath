@@ -1,6 +1,7 @@
 package.path = "./?.lua;./?/init.lua;" .. package.path
 
 local Collision = require("src/collision/grid")
+local LinkRequirements = require("src/map_links/requirements")
 local RoutePlanner = require("src/routing/planner")
 
 do
@@ -222,6 +223,118 @@ for _, case in ipairs({
             and stileRoute[#stileRoute].z == case[6]
             and stileRoute[#stileRoute].level == case[7],
         case[1] .. " should route directly without detouring"
+    )
+end
+
+-- Helper to finish a RoutePlanner job cleanly with a given requirement snapshot.
+local function solveRoute(x1, z1, l1, x2, z2, l2, reqOptions)
+    local linkRequirements = LinkRequirements.Read(nil, reqOptions)
+    local context = Collision.NewContext("player", linkRequirements)
+    local job = RoutePlanner.Start(x1, z1, l1, x2, z2, l2, {
+        useLodestones = false,
+        useSpellbookTeleports = false,
+        useBoatTransports = false,
+        linkRequirements = linkRequirements,
+        maxVisitedTiles = 2048,
+        neighborMask = function(x, z, level)
+            return Collision.NeighborMask(x, z, level, context)
+        end,
+    })
+    if not job then return nil, nil end
+    local route, routeError, done
+    for _ = 1, 64 do
+        route, routeError, done = RoutePlanner.Step(job, 256)
+        if routeError then return nil, job end
+        if done then break end
+    end
+    return route, job
+end
+
+-- Agility shortcuts (base Mej sheet + Havenhythe): blocked below requirement, used when met.
+do
+    local faladorLocked, faladorLockedJob = solveRoute(2932, 3355, 0, 2938, 3355, 0, { skillLevels = { AGILITY = 4 } })
+    assert(
+        faladorLockedJob.linkCount == 0 and (not faladorLocked or #faladorLocked > 20),
+        "Falador crumbling wall must not use the Agility 5 shortcut at 4 Agility"
+    )
+    local faladorUnlocked, faladorUnlockedJob =
+        solveRoute(2932, 3355, 0, 2938, 3355, 0, { skillLevels = { AGILITY = 5 } })
+    assert(
+        faladorUnlocked and faladorUnlockedJob.linkCount == 1 and #faladorUnlocked < 12,
+        "Falador crumbling wall must use the Agility 5 shortcut directly"
+    )
+
+    local pipeLocked = solveRoute(2884, 9799, 0, 2894, 9799, 0, { skillLevels = { AGILITY = 69 } })
+    local pipeUnlocked, pipeUnlockedJob = solveRoute(2884, 9799, 0, 2894, 9799, 0, { skillLevels = { AGILITY = 70 } })
+    assert(
+        (not pipeLocked or #pipeLocked > 100)
+            and pipeUnlocked
+            and pipeUnlockedJob.linkCount == 1
+            and #pipeUnlocked < 12,
+        "Taverley Dungeon obstacle pipe must require 70 Agility"
+    )
+
+    local heatherveinLocked = solveRoute(3900, 1647, 0, 3910, 1647, 0, { skillLevels = { AGILITY = 62 } })
+    local heatherveinUnlocked, heatherveinJob =
+        solveRoute(3900, 1647, 0, 3910, 1647, 0, { skillLevels = { AGILITY = 63 } })
+    assert(
+        not heatherveinLocked and heatherveinUnlocked and heatherveinJob.linkCount == 1,
+        "Havenhythe Heathervein river crossing must require 63 Agility"
+    )
+
+    local fenmoorLocked = solveRoute(4020, 1444, 0, 4020, 1453, 0, { skillLevels = { AGILITY = 78 } })
+    local fenmoorUnlocked, fenmoorJob = solveRoute(4020, 1444, 0, 4020, 1453, 0, { skillLevels = { AGILITY = 79 } })
+    assert(
+        not fenmoorLocked and fenmoorUnlocked and fenmoorJob.linkCount == 1,
+        "Havenhythe Fenmoor rotten log must require 79 Agility"
+    )
+end
+
+-- Guild doors and quest gates: blocked when unmet, routable directly when met.
+for _, gatedRoute in ipairs({
+    {
+        "Champions' Guild",
+        3191,
+        3365,
+        3191,
+        3361,
+        { questPoints = 32 },
+        { questPoints = 33 },
+    },
+    {
+        "Crafting Guild",
+        2935,
+        3294,
+        2935,
+        3288,
+        { skillLevels = { CRAFTING = 39 } },
+        { skillLevels = { CRAFTING = 40 } },
+    },
+    {
+        "Warriors' Guild",
+        2879,
+        3542,
+        2874,
+        3542,
+        { skillLevels = { ATTACK = 64, STRENGTH = 65 } },
+        { skillLevels = { ATTACK = 65, STRENGTH = 65 } },
+    },
+    {
+        "Shilo Village",
+        2881,
+        2952,
+        2865,
+        2952,
+        { completedQuests = {} },
+        { completedQuests = { ["Shilo Village"] = true } },
+    },
+}) do
+    local blocked = solveRoute(gatedRoute[2], gatedRoute[3], 0, gatedRoute[4], gatedRoute[5], 0, gatedRoute[6])
+    local allowed = solveRoute(gatedRoute[2], gatedRoute[3], 0, gatedRoute[4], gatedRoute[5], 0, gatedRoute[7])
+    assert(not blocked, gatedRoute[1] .. " must stay unreachable when requirements are unmet")
+    assert(
+        allowed and allowed[#allowed].x == gatedRoute[4] and allowed[#allowed].z == gatedRoute[5],
+        gatedRoute[1] .. " must route into the area when requirements are met"
     )
 end
 

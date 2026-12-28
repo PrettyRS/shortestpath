@@ -15,6 +15,8 @@ end
 local function readQuestName(quest) return quest.name end
 local function readQuestFinished(quest) return quest.hasFinishedQuest end
 local function readQuestStarted(quest) return quest.hasStartedQuest end
+local function readQuestPoints(quest) return quest.questPoints end
+local function readQuestDeprecated(quest) return quest.deprecated end
 local function readQuestState(quest) return quest.name, quest.hasStartedQuest, quest.hasFinishedQuest end
 local function readAchievementName(achievement) return achievement.name end
 local function readAchievementProgress(achievement) return achievement.progress end
@@ -24,13 +26,20 @@ local function questIndexFor(questTable)
     if not questTable then return nil end
     local index = questIndexByTable[questTable]
     if index then return index end
-    index = {}
+    local byName = {}
+    local withPoints = {}
     for _, quest in pairs(questTable) do
         local ok, name = pcall(readQuestName, quest)
         if ok and type(name) == "string" then
-            index[Requirements.Normalize(name)] = quest
+            byName[Requirements.Normalize(name)] = quest
+        end
+        local depOK, deprecated = pcall(readQuestDeprecated, quest)
+        local qpOK, points = pcall(readQuestPoints, quest)
+        if (not depOK or deprecated ~= true) and qpOK and type(points) == "number" and points > 0 then
+            withPoints[#withPoints + 1] = { quest = quest, points = points }
         end
     end
+    index = { byName = byName, withPoints = withPoints }
     questIndexByTable[questTable] = index
     return index
 end
@@ -66,7 +75,7 @@ function Requirements.QuestStatus(name, options)
     local liveStarted, liveCompleted = false, false
     local questTable = config and config.Quest
     local index = questIndexFor(questTable)
-    local quest = index and index[normalized]
+    local quest = index and index.byName[normalized]
     if quest then
         local okStarted, started = pcall(readQuestStarted, quest)
         local okFinished, finished = pcall(readQuestFinished, quest)
@@ -82,6 +91,20 @@ function Requirements.QuestStatus(name, options)
         end
     end
     return liveStarted, liveCompleted
+end
+
+function Requirements.QuestPoints(options)
+    options = options or {}
+    if type(options.questPoints) == "number" then return options.questPoints end
+    local questTable = config and config.Quest
+    local index = questIndexFor(questTable)
+    if not index then return 0 end
+    local total = 0
+    for _, entry in ipairs(index.withPoints) do
+        local ok, finished = pcall(readQuestFinished, entry.quest)
+        if ok and finished == true then total = total + entry.points end
+    end
+    return total
 end
 
 function Requirements.AchievementCompleted(name, options)

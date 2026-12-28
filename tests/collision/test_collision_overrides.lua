@@ -119,6 +119,49 @@ if os.getenv("COLLISION_FIXTURES_ONLY") ~= "1" then
         not Collision.CanStep(3191, 3362, 3191, 3363, 0),
         "quest-gated guild doors like the Champions' Guild must remain blocked"
     )
+
+    -- Conditional guild doors, quest gates/fences, and the 61-Agility Gnome river stile.
+    for _, gated in ipairs({
+        { 3191, 3362, 3191, 3363, "championsGuild", "Champions' Guild door" },
+        { 2935, 3291, 2935, 3292, "craftingGuild", "Crafting Guild north door" },
+        { 2937, 3272, 2938, 3272, "craftingGuild", "Crafting Guild east door" },
+        { 2584, 3087, 2585, 3087, "magicGuild", "Magic Guild west door" },
+        { 2596, 3088, 2597, 3088, "magicGuild", "Magic Guild east door" },
+        { 2613, 3386, 2613, 3387, "fishingGuild", "Fishing Guild gate" },
+        { 2613, 3395, 2613, 3396, "fishingGuild", "Fishing Guild door" },
+        { 2876, 3542, 2877, 3542, "warriorsGuild", "Warriors' Guild door" },
+        { 2728, 3349, 2728, 3350, "legendsQuestStarted", "Legends' Guild outer gate" },
+        { 2728, 3373, 2728, 3374, "legendsGuild", "Legends' Guild main door" },
+        { 2867, 2952, 2868, 2952, "shiloVillageCompleted", "Shilo Village wooden gate" },
+        { 2874, 2952, 2875, 2952, "shiloVillageCompleted", "Shilo Village metal gate" },
+        { 2876, 2952, 2877, 2952, "shiloVillageCompleted", "Shilo Village broken cart" },
+        { 2343, 3662, 2343, 3663, "swanSongCompleted", "Piscatoris colony gate" },
+        { 2549, 3027, 2549, 3028, "watchtowerStarted", "Gu'Tanoth city gate" },
+        { 2522, 3375, 2523, 3375, "biohazardStarted", "Combat Training Camp loose railing" },
+        { 2541, 3331, 2542, 3331, "biohazardStarted", "Ardougne Biohazard fence" },
+        { 3622, 3364, 3623, 3364, "branchesOfDarkmeyerStarted", "Darkmeyer Arboretum door" },
+        { 3606, 3341, 3607, 3341, "branchesOfDarkmeyerStarted", "Darkmeyer metal door" },
+        { 2379, 3467, 2380, 3467, "agility61", "Tree Gnome Stronghold river stile" },
+    }) do
+        local locked = { linkRequirements = { [gated[5]] = false } }
+        local unlocked = { linkRequirements = { [gated[5]] = true } }
+        assert(
+            not Collision.CanStep(gated[1], gated[2], gated[3], gated[4], 0, locked),
+            gated[6] .. " must remain blocked when requirement is unmet"
+        )
+        assert(
+            Collision.CanStep(gated[1], gated[2], gated[3], gated[4], 0, unlocked)
+                and Collision.CanStep(gated[3], gated[4], gated[1], gated[2], 0, unlocked),
+            gated[6] .. " must open in both directions when requirement is met"
+        )
+        assert(
+            not Collision.CanStep(gated[1], gated[2], gated[3], gated[4], 0, {
+                movementMode = "static",
+                linkRequirements = { [gated[5]] = true },
+            }),
+            gated[6] .. " must remain blocked in static movement mode"
+        )
+    end
 end
 
 print("collision overrides tests passed")

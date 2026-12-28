@@ -1,0 +1,74 @@
+name: Traversable objects review
+
+on:
+  pull_request:
+    paths:
+      - 'data/curated/requirements.lua'
+      - 'data/curated/collision.lua'
+      - 'data/curated/links.lua'
+      - 'data/curated/physical_links.lua'
+      - 'tools/update_traversable_locs.py'
+
+permissions:
+  contents: read
+
+jobs:
+  review-mappings:
+    name: Summarize and validate mappings
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Check out pull request with base commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install Lua
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y lua5.4
+
+      - name: Generate mapping summary, pinned previews, and validate requirement IDs
+        id: summary
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          out_dir="$RUNNER_TEMP/traversable-review"
+          mkdir -p "$out_dir/previews"
+          printf '%s\n' "$PR_NUMBER" > "$out_dir/pr-number.txt"
+          status=0
+          python3 -B .github/scripts/check_traversable_pr.py \
+            --base "$BASE_SHA" \
+            --output "$out_dir/comment.md" \
+            --fallback-output "$out_dir/comment-fallback.md" \
+            --previews-dir "$out_dir/previews" \
+            --preview-base-url "https://raw.githubusercontent.com/$REPO/pr-previews/pr-$PR_NUMBER" \
+            --artifact-run-url "$RUN_URL" || status=$?
+          cat "$out_dir/comment-fallback.md" >> "$GITHUB_STEP_SUMMARY"
+          echo "validation_failed=$status" >> "$GITHUB_OUTPUT"
+
+      - name: Upload review comment and pinned map previews
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: traversable-objects-review
+          path: ${{ runner.temp }}/traversable-review
+          retention-days: 7
+
+      - name: Fail if undefined requirement references were found
+        if: steps.summary.outputs.validation_failed != '0'
+        run: exit 1
+
+      - name: Validate traversable mapping tests
+        run: |
+          python3 -B -m unittest discover -s .github/scripts -p 'test_traversable_pr.py'
+          python3 -B -m unittest discover -s tests/tools -p 'test_update_traversable_locs.py'
+          for test in tests/map_links/test_link_requirements.lua tests/collision/test_collision_overrides.lua tests/routing/test_route_shortcuts.lua; do
+            lua5.4 "$test"
+          done

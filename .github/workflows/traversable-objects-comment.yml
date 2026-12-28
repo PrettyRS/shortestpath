@@ -1,0 +1,80 @@
+name: Traversable objects PR comment
+
+on:
+  workflow_run:
+    workflows:
+      - Traversable objects review
+    types:
+      - completed
+  pull_request_target:
+    types:
+      - closed
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  comment:
+    name: Publish pinned previews and comment on PR
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request'
+    steps:
+      - name: Download review summary artifact and post comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          REPO: ${{ github.repository }}
+        run: |
+          work="$(mktemp -d "$RUNNER_TEMP/traversable-comment.XXXXXX")"
+          gh run download "$RUN_ID" --repo "$REPO" --name traversable-objects-review --dir "$work"
+          pr_number="$(tr -d '[:space:]' < "$work/pr-number.txt")"
+          [[ "$pr_number" =~ ^[0-9]+$ ]]
+
+          comment_file="$work/comment-fallback.md"
+          if compgen -G "$work/previews/*.png" > /dev/null; then
+            repo_dir="$work/preview-branch"
+            mkdir -p "$repo_dir"
+            cp "$work"/previews/*.png "$repo_dir/"
+            push_ok=0
+            (
+              cd "$repo_dir"
+              git init -q
+              git config user.name "github-actions[bot]"
+              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+              git checkout -q --orphan "pr-previews/pr-$pr_number"
+              git add -- *.png
+              git commit -q -m "Map previews for PR #$pr_number"
+              git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${REPO}.git"
+              git push --force origin "HEAD:refs/heads/pr-previews/pr-$pr_number"
+            ) && push_ok=1 || push_ok=0
+            if [[ "$push_ok" -eq 1 && -s "$work/comment.md" ]]; then
+              comment_file="$work/comment.md"
+            fi
+          fi
+          test -s "$comment_file"
+
+          existing_id="$(gh api "repos/$REPO/issues/$pr_number/comments" --paginate \
+            --jq '.[] | select(.body | contains("<!-- traversable-objects-review -->")) | .id' | head -n 1 || true)"
+
+          if [[ -n "$existing_id" ]]; then
+            gh api -X PATCH "repos/$REPO/issues/comments/$existing_id" -F "body=@$comment_file" > /dev/null
+          else
+            gh api -X POST "repos/$REPO/issues/$pr_number/comments" -F "body=@$comment_file" > /dev/null
+          fi
+
+  cleanup-previews:
+    name: Delete temporary PR preview branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    if: github.event_name == 'pull_request_target' && github.event.action == 'closed'
+    steps:
+      - name: Delete pr-previews branch if present
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          [[ "$PR_NUMBER" =~ ^[0-9]+$ ]]
+          gh api -X DELETE "repos/$REPO/git/refs/heads/pr-previews/pr-$PR_NUMBER" > /dev/null 2>&1 || true

@@ -55,6 +55,10 @@ ORDINARY_DOOR_NAMES = frozenset((
 # - 45205: Falconry (paid/equipment-gated) and Battle of Lumbridge / quest instances
 EXCLUDED_STILE_IDS = frozenset((29460, 33842, 39508, 39509, 45205, 49916))
 
+# Individual stile placements that carry an Agility requirement (handled conditionally):
+# - (2380, 3467, 0): Tree Gnome Stronghold river crossing stile (61 Agility)
+EXCLUDED_STILE_COORDS = frozenset(((2380, 3467, 0),))
+
 # Excluded railing/fence config IDs (quest-gated):
 # - 19171: Combat Training Camp loose railing (Biohazard)
 EXCLUDED_RAILING_IDS = frozenset((19171,))
@@ -240,6 +244,8 @@ def stile_record(location: dict, config: dict, squares: dict[tuple[int, int], li
 
     x = location["i"] * 64 + location["x"]
     z = location["j"] * 64 + location["y"]
+    if (x, z, level) in EXCLUDED_STILE_COORDS:
+        return None
     dim_x = config.get("dim_x", 1)
     dim_y = config.get("dim_y", 1)
     span_x, span_z = (dim_y, dim_x) if (rotation & 1) else (dim_x, dim_y)
@@ -297,6 +303,8 @@ def wall_passage_record(
 
     x = location["i"] * 64 + location["x"]
     z = location["j"] * 64 + location["y"]
+    if (x, z, level) in EXCLUDED_STILE_COORDS:
+        return None
     dx, dz, forward_wall, reverse_wall = _CARDINAL_WALLS[rotation]
     nx, nz = x + dx, z + dz
     base_from = _tile_base(squares, x, z, level)
@@ -804,6 +812,7 @@ def main() -> None:
     existing_paths = [
         ROOT / "data" / "generated" / "map_transports.lua",
         ROOT / "data" / "curated" / "physical_links.lua",
+        ROOT / "data" / "curated" / "collision.lua",
         ROOT / "data" / "generated" / "map_links.lua",
         ROOT / "data" / "curated" / "links.lua",
     ]

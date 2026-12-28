@@ -13,6 +13,7 @@ from update_features import encode_features, shard_text
 from update_traversable_locs import (
     EXCLUDED_DOOR_IDS,
     EXCLUDED_RAILING_IDS,
+    EXCLUDED_STILE_COORDS,
     EXCLUDED_STILE_IDS,
     TILE_NOMOVE,
     build_review_report,
@@ -98,6 +99,27 @@ class UpdateTraversableLocsTests(unittest.TestCase):
             stile_record(
                 {"id": 85080, "i": 1, "j": 1, "x": 16, "y": 16, "plane": 0, "type": 10, "rotation": 2},
                 solid_cfg,
+                squares,
+            )
+        )
+
+    def test_excluded_stile_coords_drops_requirement_gated_gnome_river_stile(self):
+        self.assertIn((2380, 3467, 0), EXCLUDED_STILE_COORDS)
+        cfg = {
+            "id": 112215,
+            "name": "Stile",
+            "actions": ["Climb over"],
+            "dim_x": 1,
+            "dim_y": 2,
+            "unknown_17": False,
+        }
+        squares = make_squares((37, 54))
+        set_base(squares, 2379, 3467, 0, EAST)
+        set_base(squares, 2380, 3467, 0, WEST)
+        self.assertIsNone(
+            stile_record(
+                {"id": 112215, "i": 37, "j": 54, "x": 12, "y": 11, "plane": 0, "type": 10, "rotation": 1},
+                cfg,
                 squares,
             )
         )
